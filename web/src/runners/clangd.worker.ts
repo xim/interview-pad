@@ -122,7 +122,7 @@ async function fetchWithProgress(url: string) {
     if (end) break;
     done += value.length;
     const pct = total ? Math.min(99, Math.floor((done / total) * 100)) : -1;
-    if (pct !== lastPct && pct % 10 === 0) status(`Loading C/C++ IntelliSense ${pct}%`);
+    if (pct !== lastPct && pct % 10 === 0) status(`Loading C/C++ language server ${pct}%`);
     lastPct = pct;
   }
 }
@@ -159,7 +159,7 @@ async function start(base: string) {
       fetchWithProgress(`${base}clangd.wasm`),
       fetch(resourcesUrl).then((r) => r.arrayBuffer()),
     ]);
-    const fail = () => status('C/C++ IntelliSense stopped');
+    const fail = () => status('C/C++ language server stopped');
     const clangd = await Clangd({
       thisProgram: '/usr/bin/clangd',
       stdin,
@@ -173,7 +173,7 @@ async function start(base: string) {
     clangd.callMain(['--header-insertion=iwyu', '--background-index=false', '--pch-storage=memory', '-j=2']);
     status('');
   } catch (e) {
-    status('C/C++ IntelliSense unavailable');
+    status('C/C++ language server unavailable');
     console.warn('clangd:', e);
   }
 }

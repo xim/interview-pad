@@ -32,7 +32,7 @@ and the output is shared. Python backend, in-memory only. Open items: [TODO.md](
 
 ```sh
 tools/clang/build.sh              # required: the C/C++ compiler, see below
-tools/clangd/build.sh             # optional, for C/C++ IntelliSense; see below
+tools/clangd/build.sh             # optional, for C/C++ language server; see below
 podman build -t interview-pad .
 podman run --rm --read-only --cap-drop=all --security-opt=no-new-privileges \
     -p 127.0.0.1:8080:8000 -e INTERVIEWER_PASSWORD=secret interview-pad
@@ -52,7 +52,7 @@ podman run --rm --read-only --cap-drop=all --security-opt=no-new-privileges \
 libc++ with exceptions) is [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) 34's `wasm32-wasip1-threads` one.
 ~20 min on 32 cores, ~6 GB in `~/.cache/interview-pad-yowasp` (reruns are incremental).
 
-### C/C++ IntelliSense (clangd)
+### C/C++ language server (clangd)
 
 `tools/clangd/build.sh` builds clangd for the browser into `web/public/clangd/`, which `podman build` then
 includes. It takes ~10 min on 32 cores and keeps ~6 GB of sources and build files in `~/.cache/interview-pad-clangd`
