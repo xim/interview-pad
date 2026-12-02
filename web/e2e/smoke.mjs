@@ -110,6 +110,10 @@ try {
   await late.waitForFunction(() => document.querySelector('#waiting-text').textContent.includes('did not let you in'));
   await iv.waitForFunction(() => document.title === 'interview-pad');
   step('later join requests are banners');
+  await late.click('#front-page');
+  await late.waitForSelector('#landing:not([hidden])');
+  if (await late.$eval('#landing-error', (e) => e.textContent)) throw new Error('back to front page showed a notice');
+  step('denied joiner can go back to the front page');
 
   await iv.waitForFunction(() => document.querySelectorAll('.participant').length === 2);
   step('participants: 2');

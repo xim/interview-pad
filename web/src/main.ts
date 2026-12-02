@@ -63,6 +63,7 @@ export function route(me: Me) {
   hasSession = true;
   if (me.status === 'admitted') return enterPad(me);
   show('waiting');
+  $('front-page').hidden = me.status === 'pending';
   if (me.status === 'denied' || me.status === 'ended') {
     $('waiting-text').textContent = me.status === 'denied' ? 'The interviewer did not let you in.' : 'The interview has ended.';
     return;
@@ -151,6 +152,11 @@ function onSubmit(formId: string, submit: (data: FormData) => Promise<Me>) {
 onSubmit('join-form', (d) => api<Me>('join', { name: d.get('name') }));
 onSubmit('login-form', (d) => api<Me>('login', { name: d.get('name'), password: d.get('password') }));
 $('demo').onclick = async () => route(await api<Me>('demo', {}));
+$('front-page').onclick = async () => {
+  await api('logout', {}).catch(() => {});
+  forgetToken();
+  location.reload();
+};
 
 api<Me>('me').then(route, () => {
   show('landing');
