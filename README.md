@@ -8,8 +8,8 @@ and the output is shared. Python backend, in-memory only. Open items: [TODO.md](
 ## Features
 
 - Interviewer logs in with a password; candidates join with a name and wait to be admitted. "End interview"
-  disconnects all candidates; "Clear pad" then deletes the code, input and output and logs out everyone else.
-  The same happens automatically once nobody has been on the pad for 15 minutes.
+  disconnects all candidates; the interviewer's "Leave" then deletes the room. The same happens automatically once
+  nobody has been in the room for 15 minutes.
 - "Try it alone": a private sandbox without a password (own room, up to 20 at a time).
 - Shared Monaco editor with live cursors/selections; per-person Vim bindings, completion toggle and theme.
 - C, C++ (clang 23, C++26 by default, exceptions), Python 3.14 (Pyodide, numpy/pandas/pytest/… on import) and

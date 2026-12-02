@@ -45,7 +45,9 @@ def ws(room: str) -> str:
 
 def join(app, room: str, name: str = "Ada", admit_by: TestClient | None = None) -> TestClient:
     c = TestClient(app)
-    assert c.post("/api/join", json={"name": name, "room": room}).status_code == 200
+    r = c.post("/api/join", json={"name": name, "room": room})
+    assert r.status_code == 200
+    c.headers[TOKEN_HEADER] = r.json()["token"]
     if admit_by:
         pid = next(p["id"] for p in admit_by.get("/api/pending").json() if p["name"] == name)
         admit_by.post(f"/api/admit/{pid}", json={"admit": True})
@@ -242,25 +244,25 @@ def test_end_kicks_candidates(app, interviewer):
         assert interviewer.get("/api/me").json()["status"] == "admitted"
 
 
-def test_clear_requires_interviewer(app, interviewer):
-    assert join(app, interviewer.room).post("/api/clear").status_code == 403
-
-
-def test_clear_drops_pad_and_sessions(app, interviewer):
-    with join(app, interviewer.room, admit_by=interviewer) as cand, TestClient(app) as other:
-        other.post("/api/login", json={"password": "pw"})
+def test_interviewer_leaving_drops_room(app, interviewer):
+    with join(app, interviewer.room, admit_by=interviewer) as cand:
+        waiting = join(app, interviewer.room, "Bo")
         with cand.websocket_connect(ws(interviewer.room)) as w:
-            set_lang(w, "python")
-            with interviewer.websocket_connect(ws(interviewer.room)) as iws:
-                assert sync_doc(iws).get("state", type=Map)["lang"] == "python"
-            assert interviewer.post("/api/clear").status_code == 200
+            sync_doc(w)
+            assert interviewer.post("/api/logout").status_code == 200
             with pytest.raises(WebSocketDisconnect):
                 while True:
                     w.receive_bytes()
-        assert cand.get("/api/me").status_code == 401
-        assert other.get("/api/me").status_code == 200  # another room
-        with interviewer.websocket_connect(ws(interviewer.room)) as w:  # same link, fresh pad
-            assert sync_doc(w).get("state", type=Map)["lang"] == "cpp"
+        for c in (interviewer, cand, waiting):
+            assert c.get("/api/me").status_code == 401
+        assert TestClient(app).post("/api/join", json={"name": "Cy", "room": interviewer.room}).status_code == 404
+
+
+def test_candidate_leaving_keeps_room(app, interviewer):
+    cand = join(app, interviewer.room, admit_by=interviewer)
+    assert cand.post("/api/logout").status_code == 200
+    assert interviewer.get("/api/me").status_code == 200
+    join(app, interviewer.room, "Bo")
 
 
 def set_lang(w, lang: str) -> None:
@@ -357,7 +359,6 @@ def test_cookie_without_token_cannot_act(app, interviewer):
     assert bare.get("/api/pending").status_code == 403
     assert bare.post(f"/api/admit/{pid}", json={"admit": True}).status_code == 403
     assert bare.post("/api/end").status_code == 403
-    assert bare.post("/api/clear").status_code == 403
     assert bare.post("/api/logout").status_code == 403
 
 

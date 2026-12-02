@@ -176,28 +176,19 @@ export function startPad(me: Me) {
   });
 
   const endButton = $<HTMLButtonElement>('end');
-  endButton.hidden = me.role === 'candidate';
-  if (me.role === 'demo') {
-    endButton.textContent = 'Leave demo';
-    endButton.onclick = async () => {
-      provider.destroy(); // so the closing socket isn't taken for a lost session
-      await api('logout', {});
-      forgetToken();
-      guardUnload(false);
-      location.href = './';
-    };
-  } else endButton.onclick = async () => {
+  endButton.hidden = me.role !== 'interviewer';
+  endButton.onclick = async () => {
     if (!confirm('End the interview? This disconnects all candidates.')) return;
     await api('end', {}); // the server drops kicked clients' cursors itself
   };
 
-  const clearButton = $<HTMLButtonElement>('clear');
-  clearButton.hidden = me.role !== 'interviewer';
-  clearButton.onclick = async () => {
-    if (!confirm('Clear the pad? This deletes all code, input and output, and logs out everyone else.')) return;
-    // a reconnect would sync our copy of the old doc back into the new one
-    provider.destroy();
+  $('leave').onclick = async () => {
+    const deletes = 'Leave and delete this room? Its code, input and output are deleted, and everyone is disconnected.';
+    if (me.role === 'interviewer' && !confirm(deletes)) return;
+    provider.destroy(); // so the closing socket isn't taken for a lost session
     guardUnload(false);
-    await api('clear', {}).finally(() => location.reload());
+    await api('logout', {}).catch(() => {});
+    forgetToken();
+    location.href = './';
   };
 }

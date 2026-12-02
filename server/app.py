@@ -217,30 +217,21 @@ def create_app(
         pending_changed.set()
         pending_changed = asyncio.Event()
 
-    def open_room(rid: str = "") -> str:
-        rid = rid or secrets.token_urlsafe(16)
+    def open_room() -> str:
+        rid = secrets.token_urlsafe(16)
         rooms[rid] = new_room()
         drop_when_idle(rid)
         return rid
 
     def drop_when_idle(rid: str) -> None:
-        r = rooms[rid]
+        rooms[rid].idle_timer = asyncio.get_running_loop().call_later(idle_clear, drop_room, rid)
 
-        def drop_if_unchanged():
-            if rooms.get(rid) is r:  # not replaced by a clear meanwhile
-                drop_room(rid)
-
-        r.idle_timer = asyncio.get_running_loop().call_later(idle_clear, drop_if_unchanged)
-
-    def drop_room(rid: str) -> None:
-        rooms.pop(rid, None)
+    def drop_room(rid: str) -> Room | None:
         demos.pop(rid, None)
-        drop_sessions(rid)
-
-    def drop_sessions(rid: str, keep: str = "") -> None:
-        for token in [t for t, s in sessions.items() if s.room == rid and t != keep]:
+        for token in [t for t, s in sessions.items() if s.room == rid]:
             del sessions[token]
         notify_pending()
+        return rooms.pop(rid, None)
 
     def current(conn: HTTPConnection) -> Session | None:
         return sessions.get(conn.cookies.get(COOKIE, ""))
@@ -261,7 +252,7 @@ def create_app(
             await r.serve(websocket)
         finally:
             sockets[token].discard(websocket)
-            if not r.clients and rooms.get(rid) is r:
+            if not r.clients and rid in rooms:
                 drop_when_idle(rid)
 
     def has_token(request: Request, s: Session) -> bool:
@@ -325,9 +316,9 @@ def create_app(
             raise HTTPException(403)
         if s := sessions.pop(token, None):
             notify_pending()
-            if s.role == "demo":
-                drop_room(s.room)
-            for websocket in list(sockets.get(token, ())):
+            # an interviewer or demo leaving takes the room, and everyone in it, along
+            r = drop_room(s.room) if s.role != "candidate" else None
+            for websocket in list(r.clients if r else sockets.get(token, ())):
                 await websocket.close(1000)
         response = JSONResponse({})
         response.delete_cookie(COOKIE, httponly=True, samesite="strict", secure=secure_cookies)
@@ -370,15 +361,6 @@ def create_app(
                 return JSONResponse(me_json(s))
         raise HTTPException(404)
 
-    async def clear_pad(request: Request) -> Response:
-        rid = require_interviewer(request).room
-        old = rooms[rid]
-        open_room(rid)
-        drop_sessions(rid, keep=request.cookies[COOKIE])
-        for websocket in list(old.clients):
-            await websocket.close(1008)
-        return JSONResponse({})
-
     async def end(request: Request) -> Response:
         rid = require_interviewer(request).room
         for token, s in sessions.items():
@@ -397,7 +379,6 @@ def create_app(
             Route("/api/pending", pending),
             Route("/api/admit/{id}", admit, methods=["POST"]),
             Route("/api/end", end, methods=["POST"]),
-            Route("/api/clear", clear_pad, methods=["POST"]),
             Route("/api/demo", demo, methods=["POST"]),
             Route("/api/logout", logout, methods=["POST"]),
             WebSocketRoute("/ws/{room}", ws),

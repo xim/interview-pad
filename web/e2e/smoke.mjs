@@ -334,8 +334,8 @@ try {
   await demo.waitForSelector('#pad:not([hidden])');
   await demo.waitForFunction(() => [...document.querySelectorAll('.participant')].map((p) => p.textContent).join() === 'Demo (you)');
   step('demo mode: a private pad');
-  await demo.click('#end');
-  await demo.waitForSelector('#landing:not([hidden])');
+  await Promise.all([demo.waitForNavigation(), demo.click('#leave')]);
+  await demo.waitForSelector('#front:not([hidden])');
   if (await demo.$eval('#landing-error', (e) => e.textContent)) throw new Error('leaving the demo showed a session-lost notice');
   step('leave demo');
 
@@ -347,11 +347,24 @@ try {
   await iv.waitForFunction(() => document.querySelectorAll('.participant').length === 1);
   step('end interview kicks the candidate');
 
-  iv.once('dialog', (d) => d.accept());
-  await Promise.all([iv.waitForNavigation(), iv.click('#clear')]);
-  await iv.waitForSelector('#pad:not([hidden])');
-  await iv.waitForFunction(() => document.querySelector('.tab[data-tab=input]').textContent === 'Input');
-  step('clear pad resets shared state, interviewer stays');
+  await Promise.all([cand.waitForNavigation(), cand.click('#front-page')]);
+  await cand.waitForSelector('#front:not([hidden])');
+  step('ended candidate can go back to the front page');
+
+  const iv2 = await open('second interviewer');
+  await iv2.click('summary');
+  await iv2.type('#login-form input[name=password]', password);
+  await iv2.click('#login-form button');
+  await iv2.waitForFunction(() => document.querySelector('.participant')?.textContent === 'Interviewer (you)');
+  const room2 = iv2.url();
+  iv2.once('dialog', (d) => d.accept());
+  await Promise.all([iv2.waitForNavigation(), iv2.click('#leave')]);
+  await iv2.waitForSelector('#front:not([hidden])');
+  await stray.goto(room2);
+  await stray.type('#join-form input', 'Lost');
+  await stray.click('#join-form button');
+  await stray.waitForFunction(() => document.querySelector('#landing-error').textContent.includes('expired'));
+  step('interviewer leaving deletes the room');
 
   if (server) {
     const stopped = new Promise((resolve) => server.once('exit', resolve));
