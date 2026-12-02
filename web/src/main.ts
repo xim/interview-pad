@@ -9,7 +9,7 @@ class ApiError extends Error {
   }
 }
 
-let role: Me['role'] | undefined; // of our session, once we have one
+let hasSession = false;
 
 // Rooms live at ./<id>, the front page at ./
 const roomInPath = () => /^[A-Za-z0-9_-]{22}$/.exec(location.pathname.split('/').pop()!)?.[0] ?? '';
@@ -33,7 +33,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
     ...(body !== undefined && { method: 'POST', body: JSON.stringify(body) }),
   });
   // sessions live in server memory, so a restart (or cleared cookie) silently invalidates ours
-  if (role && (r.status === 401 || r.status === 403)) sessionLost();
+  if (hasSession && (r.status === 401 || r.status === 403)) sessionLost();
   if (!r.ok) throw new ApiError(r.status, await r.text());
   const data = await r.json();
   if (data.token) setToken(data.token);
@@ -51,11 +51,9 @@ function sessionLost() {
   guardUnload(false);
   forgetToken();
   try {
-    sessionStorage.setItem(NOTICE, 'Your session ended (the pad was cleared, or the server restarted). Please join or log in again.');
+    sessionStorage.setItem(NOTICE, 'Your session ended (the room was closed, or the server restarted).');
   } catch {}
-  // candidates may rejoin the room; interviewers log in again on the front page
-  if (role === 'candidate') location.reload();
-  else location.href = './';
+  location.href = './';
 }
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -65,7 +63,7 @@ function show(id: 'landing' | 'waiting' | 'pad') {
 }
 
 export function route(me: Me) {
-  role = me.role;
+  hasSession = true;
   if (roomInPath() !== me.room) history.replaceState(null, '', me.room);
   if (me.status === 'admitted') return enterPad(me);
   show('waiting');
@@ -161,7 +159,7 @@ $('demo').onclick = async () => route(await api<Me>('demo', {}));
 $('front-page').onclick = async () => {
   await api('logout', {}).catch(() => {});
   forgetToken();
-  location.reload();
+  location.href = './';
 };
 
 function landing() {
