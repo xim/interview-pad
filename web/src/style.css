@@ -35,7 +35,7 @@ form input {
   font-family: monospace;
 }
 
-#flags[hidden] {
+#flags[hidden], #join-form[hidden] {
   display: none;
 }
 
@@ -67,6 +67,10 @@ button:disabled {
 summary {
   color: var(--muted);
   cursor: pointer;
+}
+
+#join-hint {
+  font-size: 1.25rem;
 }
 
 #landing small {

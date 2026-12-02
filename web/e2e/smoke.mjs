@@ -80,6 +80,7 @@ try {
   await iv.click('#about-dialog button');
   if (!(await fetch(new URL('licenses.txt', url))).ok) throw new Error('licenses.txt not served');
   step('about dialog and license texts');
+  if (await iv.$eval('#join-form', (e) => e.offsetParent !== null)) throw new Error('front page shows the join form');
   await iv.click('summary');
   await iv.type('#login-form input[name=name]', 'Grace');
   await iv.type('#login-form input[name=password]', password);
