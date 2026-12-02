@@ -48,7 +48,7 @@ function sessionLost() {
   guardUnload(false);
   forgetToken();
   try {
-    sessionStorage.setItem(NOTICE, 'Your session ended (the server may have restarted). Please join or log in again.');
+    sessionStorage.setItem(NOTICE, 'Your session ended (the pad was cleared, or the server restarted). Please join or log in again.');
   } catch {}
   location.reload();
 }

@@ -190,4 +190,14 @@ export function startPad(me: Me) {
     if (!confirm('End the interview? This disconnects all candidates.')) return;
     await api('end', {}); // the server drops kicked clients' cursors itself
   };
+
+  const clearButton = $<HTMLButtonElement>('clear');
+  clearButton.hidden = me.role !== 'interviewer';
+  clearButton.onclick = async () => {
+    if (!confirm('Clear the pad? This deletes all code, input and output, and logs out everyone else.')) return;
+    // a reconnect would sync our copy of the old doc back into the new one
+    provider.destroy();
+    guardUnload(false);
+    await api('clear', {}).finally(() => location.reload());
+  };
 }

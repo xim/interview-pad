@@ -195,6 +195,14 @@ def create_app(password: str | None = None, secure_cookies: bool = True, static_
         return Room(doc)
 
     room = new_room()
+
+    def clear(keep: str = "") -> Room:
+        nonlocal room
+        old, room = room, new_room()
+        for token in [t for t, s in sessions.items() if s.role != "demo" and t != keep]:
+            del sessions[token]
+        return old
+
     demo_rooms: dict[str, Room] = {}  # demo session id -> its private room, oldest first
 
     def current(conn: HTTPConnection) -> Session | None:
@@ -304,6 +312,12 @@ def create_app(password: str | None = None, secure_cookies: bool = True, static_
                 return JSONResponse(me_json(s))
         raise HTTPException(404)
 
+    async def clear_pad(request: Request) -> Response:
+        require_interviewer(request)
+        for websocket in list(clear(keep=request.cookies[COOKIE]).clients):
+            await websocket.close(1008)
+        return JSONResponse({})
+
     async def end(request: Request) -> Response:
         require_interviewer(request)
         for token, s in sessions.items():
@@ -321,6 +335,7 @@ def create_app(password: str | None = None, secure_cookies: bool = True, static_
             Route("/api/pending", pending),
             Route("/api/admit/{id}", admit, methods=["POST"]),
             Route("/api/end", end, methods=["POST"]),
+            Route("/api/clear", clear_pad, methods=["POST"]),
             Route("/api/demo", demo, methods=["POST"]),
             Route("/api/logout", logout, methods=["POST"]),
             WebSocketRoute(ROOM, ws),

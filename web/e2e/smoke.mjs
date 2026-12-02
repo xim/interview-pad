@@ -332,6 +332,12 @@ try {
   await iv.waitForFunction(() => document.querySelectorAll('.participant').length === 1);
   step('end interview kicks the candidate');
 
+  iv.once('dialog', (d) => d.accept());
+  await Promise.all([iv.waitForNavigation(), iv.click('#clear')]);
+  await iv.waitForSelector('#pad:not([hidden])');
+  await iv.waitForFunction(() => document.querySelector('.tab[data-tab=input]').textContent === 'Input');
+  step('clear pad resets shared state, interviewer stays');
+
   if (server) {
     const stopped = new Promise((resolve) => server.once('exit', resolve));
     server.kill();

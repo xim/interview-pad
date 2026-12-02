@@ -163,6 +163,37 @@ def test_end_kicks_candidates(app, interviewer):
         assert interviewer.get("/api/me").json()["status"] == "admitted"
 
 
+def test_clear_requires_interviewer(app):
+    cand = TestClient(app)
+    cand.post("/api/join", json={"name": "Ada"})
+    assert cand.post("/api/clear").status_code == 403
+
+
+def test_clear_drops_pad_and_sessions(app, interviewer):
+    with TestClient(app) as cand, TestClient(app) as other, TestClient(app) as demo:
+        cand.post("/api/join", json={"name": "Ada"})
+        interviewer.post(f"/api/admit/{interviewer.get('/api/pending').json()[0]['id']}", json={"admit": True})
+        other.post("/api/login", json={"password": "pw"})
+        demo.post("/api/demo")
+        with cand.websocket_connect(ROOM) as ws:
+            doc = sync_doc(ws)
+            updates = []
+            doc.observe(lambda event: updates.append(event.update))
+            doc.get("state", type=Map)["lang"] = "python"
+            ws.send_bytes(create_update_message(updates[0]))
+            with interviewer.websocket_connect(ROOM) as iws:
+                assert sync_doc(iws).get("state", type=Map)["lang"] == "python"
+            assert interviewer.post("/api/clear").status_code == 200
+            with pytest.raises(WebSocketDisconnect):
+                while True:
+                    ws.receive_bytes()
+        assert cand.get("/api/me").status_code == 401
+        assert other.get("/api/me").status_code == 401
+        assert demo.get("/api/me").status_code == 200
+        with interviewer.websocket_connect(ROOM) as ws:
+            assert sync_doc(ws).get("state", type=Map)["lang"] == "cpp"
+
+
 def sync_doc(ws) -> Doc:
     doc = Doc()
     ws.send_bytes(create_sync_message(doc))
@@ -225,6 +256,7 @@ def test_cookie_without_token_cannot_act(app, interviewer):
     assert bare.get("/api/pending").status_code == 403
     assert bare.post(f"/api/admit/{pid}", json={"admit": True}).status_code == 403
     assert bare.post("/api/end").status_code == 403
+    assert bare.post("/api/clear").status_code == 403
     assert bare.post("/api/logout").status_code == 403
 
 

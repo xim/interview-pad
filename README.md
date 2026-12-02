@@ -8,7 +8,7 @@ and the output is shared. Python backend, one instance per interview, in-memory 
 ## Features
 
 - Interviewer logs in with a password; candidates join with a name and wait to be admitted. "End interview"
-  disconnects all candidates.
+  disconnects all candidates; "Clear pad" then deletes the code, input and output and logs out everyone else.
 - "Try it alone": a private sandbox without a password (own room, up to 20 at a time).
 - Shared Monaco editor with live cursors/selections; per-person Vim bindings, completion toggle and theme.
 - C, C++ (clang 23, C++26 by default, exceptions), Python 3.14 (Pyodide, numpy/pandas/pytest/… on import) and
