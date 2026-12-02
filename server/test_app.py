@@ -1,4 +1,5 @@
 import gzip
+import time
 
 import pytest
 from starlette.testclient import TestClient
@@ -192,6 +193,23 @@ def test_clear_drops_pad_and_sessions(app, interviewer):
         assert demo.get("/api/me").status_code == 200
         with interviewer.websocket_connect(ROOM) as ws:
             assert sync_doc(ws).get("state", type=Map)["lang"] == "cpp"
+
+
+def test_idle_pad_is_cleared():
+    app = create_app(password="pw", secure_cookies=False, idle_clear=0.2)
+    with TestClient(app) as iv, TestClient(app) as cand:
+        iv.post("/api/login", json={"password": "pw"})
+        cand.post("/api/join", json={"name": "Ada"})
+        with iv.websocket_connect(ROOM) as ws:
+            sync_doc(ws)
+        time.sleep(0.1)
+        with iv.websocket_connect(ROOM) as ws:
+            sync_doc(ws)
+            time.sleep(0.3)  # past the first countdown, which reconnecting cancelled
+            assert iv.get("/api/me").status_code == 200
+        time.sleep(0.4)
+        assert iv.get("/api/me").status_code == 401
+        assert cand.get("/api/me").status_code == 401
 
 
 def sync_doc(ws) -> Doc:

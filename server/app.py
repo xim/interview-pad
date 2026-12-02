@@ -39,6 +39,7 @@ TOKEN_HEADER = "x-pad-token"
 MAX_NAME = 40
 MAX_PENDING = 10  # anyone with the URL can ask to join
 MAX_DEMOS = 20  # solo sandboxes, each with its own room; the oldest is evicted
+IDLE_CLEAR_S = 900  # the interview pad is cleared after this long with nobody connected
 STATIC_DIR = os.environ.get("STATIC_DIR", Path(__file__).parent.parent / "web" / "dist")
 ROOM = "/ws/pad"  # y-websocket connects to <url>/<room name>
 
@@ -177,7 +178,9 @@ class Session:
     csrf: str = field(default_factory=lambda: secrets.token_urlsafe(32))
 
 
-def create_app(password: str | None = None, secure_cookies: bool = True, static_dir=STATIC_DIR) -> Starlette:
+def create_app(
+    password: str | None = None, secure_cookies: bool = True, static_dir=STATIC_DIR, idle_clear: float = IDLE_CLEAR_S
+) -> Starlette:
     if password is None:
         password = os.environ.get("INTERVIEWER_PASSWORD")
     if not password:
@@ -204,11 +207,13 @@ def create_app(password: str | None = None, secure_cookies: bool = True, static_
         return old
 
     demo_rooms: dict[str, Room] = {}  # demo session id -> its private room, oldest first
+    idle_timer: asyncio.TimerHandle | None = None
 
     def current(conn: HTTPConnection) -> Session | None:
         return sessions.get(conn.cookies.get(COOKIE, ""))
 
     async def ws(websocket: WebSocket):
+        nonlocal idle_timer
         s = current(websocket)
         if s is None or s.status != "admitted":
             await websocket.close(1008)
@@ -216,10 +221,15 @@ def create_app(password: str | None = None, secure_cookies: bool = True, static_
         token = websocket.cookies[COOKIE]
         sockets.setdefault(token, set()).add(websocket)
         await websocket.accept()
+        r = demo_rooms.get(s.id, room)
+        if r is room and idle_timer:
+            idle_timer.cancel()
         try:
-            await demo_rooms.get(s.id, room).serve(websocket)
+            await r.serve(websocket)
         finally:
             sockets[token].discard(websocket)
+            if r is room and not room.clients:
+                idle_timer = asyncio.get_running_loop().call_later(idle_clear, clear)
 
     def has_token(request: Request, s: Session) -> bool:
         return secrets.compare_digest(request.headers.get(TOKEN_HEADER, "").encode(), s.csrf.encode())
