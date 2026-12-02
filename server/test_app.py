@@ -1,6 +1,8 @@
 import gzip
 import time
 
+import anyio
+import httpx2
 import pytest
 from starlette.testclient import TestClient
 
@@ -116,6 +118,35 @@ def test_admit_flow(app, interviewer, admit, status):
     assert interviewer.get("/api/pending").json() == []
     # decided sessions can't be re-decided
     assert interviewer.post(f"/api/admit/{pending[0]['id']}", json={"admit": True}).status_code == 404
+
+
+@pytest.mark.anyio
+async def test_pending_long_poll():
+    app = create_app(password="pw", secure_cookies=False, long_poll=5)
+    client = lambda: httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test")
+    async with client() as iv, client() as cand:
+        iv.headers[TOKEN_HEADER] = (await iv.post("/api/login", json={"password": "pw"})).json()["token"]
+
+        async def join_later():
+            await anyio.sleep(0.3)
+            await cand.post("/api/join", json={"name": "Ada"})
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(join_later)
+            start = time.monotonic()
+            pending = (await iv.get("/api/pending", params={"known": ""})).json()
+        assert [p["name"] for p in pending] == ["Ada"]
+        assert 0.3 <= time.monotonic() - start < 2  # answered on the join, not the timeout
+        assert (await iv.get("/api/pending", params={"known": "stale"})).json() == pending  # differs: at once
+
+
+def test_pending_long_poll_times_out():
+    app = create_app(password="pw", secure_cookies=False, long_poll=0.3)
+    iv = TestClient(app)
+    iv.headers[TOKEN_HEADER] = iv.post("/api/login", json={"password": "pw"}).json()["token"]
+    start = time.monotonic()
+    assert iv.get("/api/pending", params={"known": ""}).json() == []
+    assert time.monotonic() - start >= 0.3
 
 
 def test_pending_limit(app):

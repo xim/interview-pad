@@ -82,9 +82,19 @@ let shownRequests = '';
 // Only the first request(s) get a modal; later ones are banners, so join spam can't keep popping modals.
 let modalUsed = false;
 
+let pending: Pending[] = [];
+
 async function pollRequests() {
-  setTimeout(pollRequests, POLL_MS);
-  const pending = await api<Pending[]>('pending').catch(() => [] as Pending[]);
+  try {
+    pending = await api<Pending[]>(`pending?known=${encodeURIComponent(shownRequests)}`); // long poll
+  } catch {
+    return setTimeout(pollRequests, POLL_MS);
+  }
+  setTimeout(pollRequests);
+  renderRequests();
+}
+
+function renderRequests() {
   document.title = pending.length ? `(${pending.length}) Join request — interview-pad` : 'interview-pad';
   const ids = pending.map((p) => p.id).join();
   if (ids === shownRequests) return;
@@ -123,7 +133,8 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('button.about')) {
 
 $('requests-dialog').addEventListener('close', () => {
   modalUsed = true;
-  shownRequests = ''; // re-render anything still pending as banners
+  shownRequests = '';
+  renderRequests(); // anything still pending, as banners
 });
 
 function onSubmit(formId: string, submit: (data: FormData) => Promise<Me>) {

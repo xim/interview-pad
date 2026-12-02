@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 import mimetypes
 import os
@@ -40,6 +41,7 @@ MAX_NAME = 40
 MAX_PENDING = 10  # anyone with the URL can ask to join
 MAX_DEMOS = 20  # solo sandboxes, each with its own room; the oldest is evicted
 IDLE_CLEAR_S = 900  # the interview pad is cleared after this long with nobody connected
+LONG_POLL_S = 25  # under common proxy timeouts (Google Cloud's load balancer: 30 s; nginx, Apache, AWS: 60 s)
 STATIC_DIR = os.environ.get("STATIC_DIR", Path(__file__).parent.parent / "web" / "dist")
 ROOM = "/ws/pad"  # y-websocket connects to <url>/<room name>
 
@@ -179,7 +181,11 @@ class Session:
 
 
 def create_app(
-    password: str | None = None, secure_cookies: bool = True, static_dir=STATIC_DIR, idle_clear: float = IDLE_CLEAR_S
+    password: str | None = None,
+    secure_cookies: bool = True,
+    static_dir=STATIC_DIR,
+    idle_clear: float = IDLE_CLEAR_S,
+    long_poll: float = LONG_POLL_S,
 ) -> Starlette:
     if password is None:
         password = os.environ.get("INTERVIEWER_PASSWORD")
@@ -198,12 +204,19 @@ def create_app(
         return Room(doc)
 
     room = new_room()
+    pending_changed = asyncio.Event()
+
+    def notify_pending() -> None:
+        nonlocal pending_changed
+        pending_changed.set()
+        pending_changed = asyncio.Event()
 
     def clear(keep: str = "") -> Room:
         nonlocal room
         old, room = room, new_room()
         for token in [t for t, s in sessions.items() if s.role != "demo" and t != keep]:
             del sessions[token]
+        notify_pending()
         return old
 
     demo_rooms: dict[str, Room] = {}  # demo session id -> its private room, oldest first
@@ -276,7 +289,9 @@ def create_app(
         name = parse_name(await json_body(request))
         if sum(s.status == "pending" for s in sessions.values()) >= MAX_PENDING:
             raise HTTPException(429, "Too many people are waiting to join. Try again later.")
-        return start_session(Session(name, "candidate", "pending"))
+        response = start_session(Session(name, "candidate", "pending"))
+        notify_pending()
+        return response
 
     async def logout(request: Request) -> Response:
         token = request.cookies.get(COOKIE, "")
@@ -284,6 +299,7 @@ def create_app(
         if s and not has_token(request, s):
             raise HTTPException(403)
         if s := sessions.pop(token, None):
+            notify_pending()
             demo_rooms.pop(s.id, None)
             for websocket in list(sockets.get(token, ())):
                 await websocket.close(1000)
@@ -308,8 +324,15 @@ def create_app(
         return JSONResponse(me_json(s))
 
     async def pending(request: Request) -> Response:
+        """Answers once the ids differ from `known` (comma-separated), or after `long_poll` seconds."""
         require_interviewer(request)
-        return JSONResponse([{"id": s.id, "name": s.name} for s in sessions.values() if s.status == "pending"])
+        def listed() -> list[dict]:
+            return [{"id": s.id, "name": s.name} for s in sessions.values() if s.status == "pending"]
+
+        if request.query_params.get("known") == ",".join(p["id"] for p in listed()):
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(pending_changed.wait(), long_poll)
+        return JSONResponse(listed())
 
     async def admit(request: Request) -> Response:
         require_interviewer(request)
@@ -319,6 +342,7 @@ def create_app(
         for s in sessions.values():
             if s.id == request.path_params["id"] and s.status == "pending":
                 s.status = "admitted" if decision else "denied"
+                notify_pending()
                 return JSONResponse(me_json(s))
         raise HTTPException(404)
 
@@ -333,6 +357,7 @@ def create_app(
         for token, s in sessions.items():
             if s.role == "candidate" and s.status in ("pending", "admitted"):
                 s.status = "ended"
+                notify_pending()
                 for websocket in list(sockets.get(token, ())):
                     await websocket.close(1008)
         return JSONResponse({})
