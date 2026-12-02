@@ -1,4 +1,4 @@
-export type Me = { name: string; role: 'interviewer' | 'candidate' | 'demo'; status: 'pending' | 'admitted' | 'denied' | 'ended' };
+export type Me = { name: string; role: 'interviewer' | 'candidate' | 'demo'; status: 'pending' | 'admitted' | 'denied' | 'ended'; room: string };
 type Pending = { id: string; name: string };
 
 const POLL_MS = 1000;
@@ -9,7 +9,10 @@ class ApiError extends Error {
   }
 }
 
-let hasSession = false;
+let role: Me['role'] | undefined; // of our session, once we have one
+
+// Rooms live at ./<id>, the front page at ./
+const roomInPath = () => /^[A-Za-z0-9_-]{22}$/.exec(location.pathname.split('/').pop()!)?.[0] ?? '';
 
 // Sent besides the cookie: code we run (always in workers) can't read localStorage, so it can't act as the user.
 const TOKEN = 'token';
@@ -30,7 +33,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
     ...(body !== undefined && { method: 'POST', body: JSON.stringify(body) }),
   });
   // sessions live in server memory, so a restart (or cleared cookie) silently invalidates ours
-  if (hasSession && (r.status === 401 || r.status === 403)) sessionLost();
+  if (role && (r.status === 401 || r.status === 403)) sessionLost();
   if (!r.ok) throw new ApiError(r.status, await r.text());
   const data = await r.json();
   if (data.token) setToken(data.token);
@@ -50,7 +53,9 @@ function sessionLost() {
   try {
     sessionStorage.setItem(NOTICE, 'Your session ended (the pad was cleared, or the server restarted). Please join or log in again.');
   } catch {}
-  location.reload();
+  // candidates may rejoin the room; interviewers log in again on the front page
+  if (role === 'candidate') location.reload();
+  else location.href = './';
 }
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -60,7 +65,8 @@ function show(id: 'landing' | 'waiting' | 'pad') {
 }
 
 export function route(me: Me) {
-  hasSession = true;
+  role = me.role;
+  if (roomInPath() !== me.room) history.replaceState(null, '', me.room);
   if (me.status === 'admitted') return enterPad(me);
   show('waiting');
   $('front-page').hidden = me.status === 'pending';
@@ -149,7 +155,7 @@ function onSubmit(formId: string, submit: (data: FormData) => Promise<Me>) {
   };
 }
 
-onSubmit('join-form', (d) => api<Me>('join', { name: d.get('name') }));
+onSubmit('join-form', (d) => api<Me>('join', { name: d.get('name'), room: roomInPath() }));
 onSubmit('login-form', (d) => api<Me>('login', { name: d.get('name'), password: d.get('password') }));
 $('demo').onclick = async () => route(await api<Me>('demo', {}));
 $('front-page').onclick = async () => {
@@ -158,10 +164,15 @@ $('front-page').onclick = async () => {
   location.reload();
 };
 
-api<Me>('me').then(route, () => {
+function landing() {
   show('landing');
+  $('join-form').hidden = !roomInPath();
+  $('front').hidden = !!roomInPath();
   try {
     $('landing-error').textContent = sessionStorage.getItem(NOTICE) ?? '';
     sessionStorage.removeItem(NOTICE);
   } catch {}
-});
+}
+
+// a session for another room (e.g. an interviewer opening a colleague's link) can join this one as a new session
+api<Me>('me').then((me) => (roomInPath() && roomInPath() !== me.room ? landing() : route(me)), landing);

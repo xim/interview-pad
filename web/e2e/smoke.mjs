@@ -28,7 +28,7 @@ const browser = await puppeteer.launch({
   defaultViewport: { width: 1280, height: 720 },
 });
 
-async function open(label, userAgent) {
+async function open(label, userAgent, target = url) {
   const page = await (await browser.createBrowserContext()).newPage();
   if (userAgent) await page.setUserAgent(userAgent);
   page.on('pageerror', (e) => console.log(`[${label}] pageerror:`, e.message));
@@ -38,7 +38,7 @@ async function open(label, userAgent) {
   await page.evaluateOnNewDocument(() => {
     window.editorText = () => document.querySelector('.view-lines')?.textContent.replace(/\u00a0/g, ' ') ?? '';
   });
-  await page.goto(url);
+  await page.goto(target);
   pages.push([label, page]);
   return page;
 }
@@ -85,10 +85,12 @@ try {
   await iv.type('#login-form input[name=password]', password);
   await iv.click('#login-form button');
   await iv.waitForSelector('#pad:not([hidden])');
-  step('interviewer logged in');
+  const room = iv.url();
+  if (!/\/[A-Za-z0-9_-]{22}$/.test(room)) throw new Error(`no room in ${room}`);
+  step('interviewer logged in, in a room');
 
   // Firefox on Android's UA: Monaco treated it as Windows (\r\n line endings), which desynced the editors
-  const cand = await open('candidate', 'Mozilla/5.0 (Android 14; Mobile; rv:144.0) Gecko/144.0 Firefox/144.0');
+  const cand = await open('candidate', 'Mozilla/5.0 (Android 14; Mobile; rv:144.0) Gecko/144.0 Firefox/144.0', room);
   await cand.type('#join-form input', 'Ada');
   await cand.click('#join-form button');
   await cand.waitForSelector('#waiting:not([hidden])');
@@ -101,7 +103,7 @@ try {
   await iv.waitForSelector('#requests-dialog:not([open])');
   step('candidate admitted');
 
-  const late = await open('late joiner');
+  const late = await open('late joiner', undefined, room);
   await late.type('#join-form input', 'Late');
   await late.click('#join-form button');
   await iv.waitForSelector('#request-banners .request');
@@ -317,6 +319,13 @@ try {
   await runCase(iv, cand, 'python', 'import sys; print(sys.argv[1:], sum(int(l) for l in sys.stdin))', "['a', 'b c'] 7");
   await runCase(iv, cand, 'cpp', '#include <iostream>\nint main(int argc, char** argv) { int a, b; std::cin >> a >> b; std::cout << argc << argv[2] << a + b << "\\n"; }', '3b c7');
   await runCase(iv, cand, 'ts', 'console.log(process.argv.slice(2), Number(prompt()) + Number(prompt()), prompt())', '["a","b c"] 7 null');
+
+  const stray = await open('expired link', undefined, new URL('AAAAAAAAAAAAAAAAAAAAAA', url).href);
+  if (await stray.$eval('#login-form', (e) => e.offsetParent !== null)) throw new Error('room page shows the login');
+  await stray.type('#join-form input', 'Lost');
+  await stray.click('#join-form button');
+  await stray.waitForFunction(() => document.querySelector('#landing-error').textContent.includes('expired'));
+  step('unknown room link: expired');
 
   const demo = await open('demo');
   await demo.click('#demo');

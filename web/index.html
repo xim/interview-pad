@@ -42,19 +42,22 @@
   </dialog>
   <section id="landing" hidden>
     <h1>interview-pad</h1>
-    <form id="join-form">
+    <form id="join-form" hidden>
       <input name="name" placeholder="Your name" maxlength="40" required autofocus>
       <button>Join</button>
     </form>
-    <details>
-      <summary>Interviewer login</summary>
-      <form id="login-form">
-        <input name="name" placeholder="Your name (optional)" maxlength="40">
-        <input name="password" type="password" placeholder="Password" required>
-        <button>Log in</button>
-      </form>
-    </details>
-    <p><button id="demo" class="secondary">Try it alone</button> <small>(a private sandbox, no password)</small></p>
+    <div id="front">
+      <p>Joining an interview? Use the link your interviewer sent you.</p>
+      <details>
+        <summary>Interviewer login</summary>
+        <form id="login-form">
+          <input name="name" placeholder="Your name (optional)" maxlength="40">
+          <input name="password" type="password" placeholder="Password" required>
+          <button>Log in</button>
+        </form>
+      </details>
+      <p><button id="demo" class="secondary">Try it alone</button> <small>(a private sandbox, no password)</small></p>
+    </div>
     <p id="landing-error" class="error"></p>
   </section>
 

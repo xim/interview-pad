@@ -4,9 +4,7 @@
 - Make the rest of the page follow the Monaco theme (and system theme?).
 - Use xterm.js for interactive stdin?
 - LLVM (tools/clang incl. its wasi-sdk sysroot, tools/clangd/build.sh) and Pyodide versions must be upgraded together.
-- Multiple interviews per instance: a room per interview (unguessable id, invite link `/i/<id>`, `ws/<id>`), with
-  sessions, join requests, admission, limits and End interview scoped to it, and idle rooms dropped. Generalizes the
-  demo rooms. Interviewer auth via accounts or reverse-proxy SSO (trusted user header) instead of one password.
+- Interviewer auth via accounts or reverse-proxy SSO (trusted user header) instead of one password.
 - Split the language templates into files (e.g. `templates/init.<ext>`), so they're readable outside the web page.
 - Other (non-network) functions we might want to allow or expose.
 - Hovering an `#include` line offers "Follow link", which fails (`No text model for uri file:///usr/include/...`, a

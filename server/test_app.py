@@ -21,7 +21,7 @@ from pycrdt import (
 )
 from starlette.websockets import WebSocketDisconnect
 
-from app import ROOM, TEMPLATES, TOKEN_HEADER, create_app
+from app import ROOM_ID, TEMPLATES, TOKEN_HEADER, create_app
 
 
 @pytest.fixture
@@ -35,6 +35,20 @@ def interviewer(app):
     r = c.post("/api/login", json={"password": "pw"})
     assert r.status_code == 200
     c.headers[TOKEN_HEADER] = r.json()["token"]
+    c.room = r.json()["room"]
+    return c
+
+
+def ws(room: str) -> str:
+    return f"/ws/{room}"
+
+
+def join(app, room: str, name: str = "Ada", admit_by: TestClient | None = None) -> TestClient:
+    c = TestClient(app)
+    assert c.post("/api/join", json={"name": name, "room": room}).status_code == 200
+    if admit_by:
+        pid = next(p["id"] for p in admit_by.get("/api/pending").json() if p["name"] == name)
+        admit_by.post(f"/api/admit/{pid}", json={"admit": True})
     return c
 
 
@@ -42,8 +56,9 @@ def test_login(app):
     c = TestClient(app)
     assert c.post("/api/login", json={"password": "nope"}).status_code == 401
     assert c.get("/api/me").status_code == 401
-    assert c.post("/api/login", json={"password": "pw"}).json()["role"] == "interviewer"
-    assert c.get("/api/me").json() == {"name": "Interviewer", "role": "interviewer", "status": "admitted"}
+    room = c.post("/api/login", json={"password": "pw"}).json()["room"]
+    assert ROOM_ID.fullmatch(room)
+    assert c.get("/api/me").json() == {"name": "Interviewer", "role": "interviewer", "status": "admitted", "room": room}
 
 
 @pytest.mark.parametrize("name, expected", [(" Grace ", "Grace"), ("", "Interviewer"), (None, "Interviewer")])
@@ -96,6 +111,11 @@ def test_static_caching(static):
     assert static.get("/index.html").headers["cache-control"] == "no-cache"
 
 
+def test_static_room_page(static):
+    assert static.get("/" + "a" * 22).text == "<html>"
+    assert static.get("/" + "a" * 21).status_code == 404
+
+
 def test_cookie_secure_by_default():
     r = TestClient(create_app(password="pw")).post("/api/login", json={"password": "pw"})
     cookie = r.headers["set-cookie"].lower()
@@ -110,7 +130,8 @@ def test_join_bad_name(app, name):
 @pytest.mark.parametrize("admit, status", [(True, "admitted"), (False, "denied")])
 def test_admit_flow(app, interviewer, admit, status):
     cand = TestClient(app)
-    assert cand.post("/api/join", json={"name": " Ada "}).json().items() >= {"name": "Ada", "role": "candidate", "status": "pending"}.items()
+    r = cand.post("/api/join", json={"name": " Ada ", "room": interviewer.room})
+    assert r.json().items() >= {"name": "Ada", "role": "candidate", "status": "pending", "room": interviewer.room}.items()
     pending = interviewer.get("/api/pending").json()
     assert [p["name"] for p in pending] == ["Ada"]
     assert interviewer.post(f"/api/admit/{pending[0]['id']}", json={"admit": admit}).status_code == 200
@@ -120,16 +141,46 @@ def test_admit_flow(app, interviewer, admit, status):
     assert interviewer.post(f"/api/admit/{pending[0]['id']}", json={"admit": True}).status_code == 404
 
 
+@pytest.mark.parametrize("room", [None, 5, "a" * 22])
+def test_join_unknown_room(app, room):
+    r = TestClient(app).post("/api/join", json={"name": "Ada", "room": room})
+    assert r.status_code == 404 and "expired" in r.text
+
+
+def test_join_demo_room(app):
+    room = TestClient(app).post("/api/demo").json()["room"]
+    assert TestClient(app).post("/api/join", json={"name": "Ada", "room": room}).status_code == 404
+
+
+def test_rooms_are_separate(app, interviewer):
+    other = TestClient(app)
+    other.headers[TOKEN_HEADER] = other.post("/api/login", json={"password": "pw"}).json()["token"]
+    assert other.get("/api/me").json()["room"] != interviewer.room
+    cand = join(app, interviewer.room)
+    assert other.get("/api/pending").json() == []
+    pid = interviewer.get("/api/pending").json()[0]["id"]
+    assert other.post(f"/api/admit/{pid}", json={"admit": True}).status_code == 404
+    other.post("/api/end")
+    assert cand.get("/api/me").json()["status"] == "pending"
+    interviewer.post(f"/api/admit/{pid}", json={"admit": True})
+    with cand:
+        with pytest.raises(WebSocketDisconnect):
+            cand.websocket_connect(ws(other.get("/api/me").json()["room"])).__enter__()
+        with cand.websocket_connect(ws(interviewer.room)) as w:
+            sync_doc(w)
+
+
 @pytest.mark.anyio
 async def test_pending_long_poll():
     app = create_app(password="pw", secure_cookies=False, long_poll=5)
     client = lambda: httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test")
     async with client() as iv, client() as cand:
-        iv.headers[TOKEN_HEADER] = (await iv.post("/api/login", json={"password": "pw"})).json()["token"]
+        login = (await iv.post("/api/login", json={"password": "pw"})).json()
+        iv.headers[TOKEN_HEADER] = login["token"]
 
         async def join_later():
             await anyio.sleep(0.3)
-            await cand.post("/api/join", json={"name": "Ada"})
+            await cand.post("/api/join", json={"name": "Ada", "room": login["room"]})
 
         async with anyio.create_task_group() as tg:
             tg.start_soon(join_later)
@@ -149,17 +200,18 @@ def test_pending_long_poll_times_out():
     assert time.monotonic() - start >= 0.3
 
 
-def test_pending_limit(app):
+def test_pending_limit(app, interviewer):
     from app import MAX_PENDING
 
     for i in range(MAX_PENDING):
-        assert TestClient(app).post("/api/join", json={"name": f"c{i}"}).status_code == 200
-    assert TestClient(app).post("/api/join", json={"name": "late"}).status_code == 429
+        join(app, interviewer.room, f"c{i}")
+    assert TestClient(app).post("/api/join", json={"name": "late", "room": interviewer.room}).status_code == 429
+    other = TestClient(app).post("/api/login", json={"password": "pw"}).json()["room"]
+    join(app, other, "elsewhere")  # the limit is per room
 
 
 def test_candidate_cannot_admit(app, interviewer):
-    cand = TestClient(app)
-    cand.post("/api/join", json={"name": "Ada"})
+    cand = join(app, interviewer.room)
     assert cand.get("/api/pending").status_code == 403
     pid = interviewer.get("/api/pending").json()[0]["id"]
     assert cand.post(f"/api/admit/{pid}", json={"admit": True}).status_code == 403
@@ -167,80 +219,83 @@ def test_candidate_cannot_admit(app, interviewer):
 
 
 def test_admit_bad_body(app, interviewer):
-    TestClient(app).post("/api/join", json={"name": "Ada"})
+    join(app, interviewer.room)
     pid = interviewer.get("/api/pending").json()[0]["id"]
     assert interviewer.post(f"/api/admit/{pid}", json={"admit": "yes"}).status_code == 400
 
 
-def test_end_requires_interviewer(app):
-    cand = TestClient(app)
-    cand.post("/api/join", json={"name": "Ada"})
-    assert cand.post("/api/end").status_code == 403
+def test_end_requires_interviewer(app, interviewer):
+    assert join(app, interviewer.room).post("/api/end").status_code == 403
 
 
 def test_end_kicks_candidates(app, interviewer):
-    with TestClient(app) as cand:
-        cand.post("/api/join", json={"name": "Ada"})
-        pid = interviewer.get("/api/pending").json()[0]["id"]
-        interviewer.post(f"/api/admit/{pid}", json={"admit": True})
-        with cand.websocket_connect(ROOM) as ws:
-            sync_doc(ws)
+    with join(app, interviewer.room, admit_by=interviewer) as cand:
+        with cand.websocket_connect(ws(interviewer.room)) as w:
+            sync_doc(w)
             assert interviewer.post("/api/end").status_code == 200
             with pytest.raises(WebSocketDisconnect):
                 while True:
-                    ws.receive_bytes()
+                    w.receive_bytes()
         assert cand.get("/api/me").json()["status"] == "ended"
         with pytest.raises(WebSocketDisconnect):
-            cand.websocket_connect(ROOM).__enter__()
+            cand.websocket_connect(ws(interviewer.room)).__enter__()
         assert interviewer.get("/api/me").json()["status"] == "admitted"
 
 
-def test_clear_requires_interviewer(app):
-    cand = TestClient(app)
-    cand.post("/api/join", json={"name": "Ada"})
-    assert cand.post("/api/clear").status_code == 403
+def test_clear_requires_interviewer(app, interviewer):
+    assert join(app, interviewer.room).post("/api/clear").status_code == 403
 
 
 def test_clear_drops_pad_and_sessions(app, interviewer):
-    with TestClient(app) as cand, TestClient(app) as other, TestClient(app) as demo:
-        cand.post("/api/join", json={"name": "Ada"})
-        interviewer.post(f"/api/admit/{interviewer.get('/api/pending').json()[0]['id']}", json={"admit": True})
+    with join(app, interviewer.room, admit_by=interviewer) as cand, TestClient(app) as other:
         other.post("/api/login", json={"password": "pw"})
-        demo.post("/api/demo")
-        with cand.websocket_connect(ROOM) as ws:
-            doc = sync_doc(ws)
-            updates = []
-            doc.observe(lambda event: updates.append(event.update))
-            doc.get("state", type=Map)["lang"] = "python"
-            ws.send_bytes(create_update_message(updates[0]))
-            with interviewer.websocket_connect(ROOM) as iws:
+        with cand.websocket_connect(ws(interviewer.room)) as w:
+            set_lang(w, "python")
+            with interviewer.websocket_connect(ws(interviewer.room)) as iws:
                 assert sync_doc(iws).get("state", type=Map)["lang"] == "python"
             assert interviewer.post("/api/clear").status_code == 200
             with pytest.raises(WebSocketDisconnect):
                 while True:
-                    ws.receive_bytes()
+                    w.receive_bytes()
         assert cand.get("/api/me").status_code == 401
-        assert other.get("/api/me").status_code == 401
-        assert demo.get("/api/me").status_code == 200
-        with interviewer.websocket_connect(ROOM) as ws:
-            assert sync_doc(ws).get("state", type=Map)["lang"] == "cpp"
+        assert other.get("/api/me").status_code == 200  # another room
+        with interviewer.websocket_connect(ws(interviewer.room)) as w:  # same link, fresh pad
+            assert sync_doc(w).get("state", type=Map)["lang"] == "cpp"
 
 
-def test_idle_pad_is_cleared():
+def set_lang(w, lang: str) -> None:
+    doc = sync_doc(w)
+    updates = []
+    doc.observe(lambda event: updates.append(event.update))
+    doc.get("state", type=Map)["lang"] = lang
+    w.send_bytes(create_update_message(updates[0]))
+
+
+def test_idle_room_is_dropped():
     app = create_app(password="pw", secure_cookies=False, idle_clear=0.2)
-    with TestClient(app) as iv, TestClient(app) as cand:
-        iv.post("/api/login", json={"password": "pw"})
-        cand.post("/api/join", json={"name": "Ada"})
-        with iv.websocket_connect(ROOM) as ws:
-            sync_doc(ws)
+    with TestClient(app) as iv:
+        room = iv.post("/api/login", json={"password": "pw"}).json()["room"]
+        cand = join(app, room)
+        with iv.websocket_connect(ws(room)) as w:
+            sync_doc(w)
+            time.sleep(0.3)  # past the countdown from login, which connecting cancelled
         time.sleep(0.1)
-        with iv.websocket_connect(ROOM) as ws:
-            sync_doc(ws)
-            time.sleep(0.3)  # past the first countdown, which reconnecting cancelled
+        with iv.websocket_connect(ws(room)) as w:
+            sync_doc(w)
+            time.sleep(0.3)  # past the countdown from the first disconnect, which reconnecting cancelled
             assert iv.get("/api/me").status_code == 200
         time.sleep(0.4)
         assert iv.get("/api/me").status_code == 401
         assert cand.get("/api/me").status_code == 401
+        assert TestClient(app).post("/api/join", json={"name": "Bo", "room": room}).status_code == 404
+
+
+def test_unused_room_is_dropped():
+    app = create_app(password="pw", secure_cookies=False, idle_clear=0.2)
+    with TestClient(app) as iv:
+        iv.post("/api/login", json={"password": "pw"})
+        time.sleep(0.4)
+        assert iv.get("/api/me").status_code == 401
 
 
 def sync_doc(ws) -> Doc:
@@ -253,38 +308,35 @@ def sync_doc(ws) -> Doc:
             return doc
 
 
-def test_ws_requires_admitted(app):
+def test_ws_requires_admitted(app, interviewer):
     with TestClient(app) as c:
         with pytest.raises(WebSocketDisconnect):
-            c.websocket_connect(ROOM).__enter__()
-        c.post("/api/join", json={"name": "Ada"})
+            c.websocket_connect(ws(interviewer.room)).__enter__()
+        c.post("/api/join", json={"name": "Ada", "room": interviewer.room})
         with pytest.raises(WebSocketDisconnect):
-            c.websocket_connect(ROOM).__enter__()
+            c.websocket_connect(ws(interviewer.room)).__enter__()
 
 
 def test_ws_sync_seeded_doc(app):
     with TestClient(app) as c:
-        c.post("/api/login", json={"password": "pw"})
-        with c.websocket_connect(ROOM) as ws:
-            doc = sync_doc(ws)
+        room = c.post("/api/login", json={"password": "pw"}).json()["room"]
+        with c.websocket_connect(ws(room)) as w:
+            doc = sync_doc(w)
         assert str(doc.get("code:python", type=Text)) == TEMPLATES["python"]
         assert doc.get("state", type=Map)["lang"] == "cpp"
 
 
 def test_demo_gets_a_private_room(app, interviewer):
     with TestClient(app) as d:
-        assert d.post("/api/demo").json().items() >= {"name": "Demo", "role": "demo", "status": "admitted"}.items()
+        r = d.post("/api/demo").json()
+        assert r.items() >= {"name": "Demo", "role": "demo", "status": "admitted"}.items()
+        assert r["room"] != interviewer.room
         assert d.get("/api/pending").status_code == 403
         assert interviewer.get("/api/pending").json() == []  # not a join request
-        with d.websocket_connect(ROOM) as ws:
-            mine = sync_doc(ws)
-            assert str(mine.get("code:python", type=Text)) == TEMPLATES["python"]
-            updates = []
-            mine.observe(lambda event: updates.append(event.update))
-            mine.get("state", type=Map)["lang"] = "python"
-            ws.send_bytes(create_update_message(updates[0]))
-        with interviewer.websocket_connect(ROOM) as ws:
-            assert sync_doc(ws).get("state", type=Map)["lang"] == "cpp"  # the interview room is untouched
+        with d.websocket_connect(ws(r["room"])) as w:
+            set_lang(w, "python")
+        with interviewer.websocket_connect(ws(interviewer.room)) as w:
+            assert sync_doc(w).get("state", type=Map)["lang"] == "cpp"  # the interview room is untouched
 
 
 def test_logout(app):
@@ -298,7 +350,7 @@ def test_logout(app):
 
 def test_cookie_without_token_cannot_act(app, interviewer):
     """What code run in the interviewer's browser (in a worker: cookie, but no token) could try."""
-    TestClient(app).post("/api/join", json={"name": "Ada"})
+    join(app, interviewer.room)
     pid = interviewer.get("/api/pending").json()[0]["id"]
     bare = TestClient(app, cookies=interviewer.cookies)
     assert bare.get("/api/me").status_code == 200
@@ -327,13 +379,11 @@ def receive_awareness(ws, into: Awareness) -> None:
             return
 
 
-def test_awareness_relayed_and_dropped_on_disconnect(app):
-    with TestClient(app) as a, TestClient(app) as b:
-        a.post("/api/login", json={"password": "pw"})
-        b.post("/api/login", json={"password": "pw"})
-        with b.websocket_connect(ROOM) as wb:
+def test_awareness_relayed_and_dropped_on_disconnect(app, interviewer):
+    with join(app, interviewer.room, "A", admit_by=interviewer) as a, join(app, interviewer.room, "B", admit_by=interviewer) as b:
+        with b.websocket_connect(ws(interviewer.room)) as wb:
             seen = Awareness(Doc())
-            with a.websocket_connect(ROOM) as wa:
+            with a.websocket_connect(ws(interviewer.room)) as wa:
                 mine = Awareness(Doc())
                 mine.set_local_state({"user": {"name": "A"}})
                 wa.send_bytes(create_awareness_message(mine.encode_awareness_update([mine.client_id])))

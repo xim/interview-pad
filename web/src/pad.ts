@@ -39,7 +39,7 @@ export function startPad(me: Me) {
   const doc = new Y.Doc();
   const url = new URL('ws', location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  const provider = new WebsocketProvider(url.href, 'pad', doc);
+  const provider = new WebsocketProvider(url.href, me.room, doc);
   const { awareness } = provider;
   awareness.setLocalStateField('user', { name: me.name, role: me.role } satisfies User);
 
@@ -184,7 +184,7 @@ export function startPad(me: Me) {
       await api('logout', {});
       forgetToken();
       guardUnload(false);
-      location.reload();
+      location.href = './';
     };
   } else endButton.onclick = async () => {
     if (!confirm('End the interview? This disconnects all candidates.')) return;

@@ -3,6 +3,7 @@ import contextlib
 import logging
 import mimetypes
 import os
+import re
 import secrets
 import stat
 from dataclasses import dataclass, field
@@ -38,12 +39,12 @@ COOKIE = "session"
 # keeps in localStorage: required for acting on someone's behalf (admit, end, logout, listing join requests).
 TOKEN_HEADER = "x-pad-token"
 MAX_NAME = 40
-MAX_PENDING = 10  # anyone with the URL can ask to join
+MAX_PENDING = 10  # per room: anyone with its link can ask to join
 MAX_DEMOS = 20  # solo sandboxes, each with its own room; the oldest is evicted
-IDLE_CLEAR_S = 900  # the interview pad is cleared after this long with nobody connected
+IDLE_CLEAR_S = 900  # a room and its sessions are dropped after this long with nobody connected
 LONG_POLL_S = 25  # under common proxy timeouts (Google Cloud's load balancer: 30 s; nginx, Apache, AWS: 60 s)
 STATIC_DIR = os.environ.get("STATIC_DIR", Path(__file__).parent.parent / "web" / "dist")
-ROOM = "/ws/pad"  # y-websocket connects to <url>/<room name>
+ROOM_ID = re.compile(r"[A-Za-z0-9_-]{22}")  # secrets.token_urlsafe(16); the page is served at /<id>
 
 TEMPLATES = {
     "c": """#include <stdio.h>
@@ -102,6 +103,8 @@ class Static(StaticFiles):
     ENCODINGS = (("br", ".br"), ("gzip", ".gz"))
 
     async def get_response(self, path: str, scope) -> Response:
+        if ROOM_ID.fullmatch(path):
+            path = "index.html"
         accepted = Headers(scope=scope).get("accept-encoding", "")
         response = None
         for encoding, suffix in self.ENCODINGS:
@@ -129,6 +132,7 @@ class Room:
         self.awareness = Awareness(doc)
         self.awareness.set_local_state(None)  # the server isn't a participant
         self.clients: dict[WebSocket, tuple[asyncio.Queue, set[int]]] = {}  # socket -> (send queue, awareness ids)
+        self.idle_timer: asyncio.TimerHandle | None = None
         doc.observe(lambda event: self.broadcast(create_update_message(event.update)))
         self.awareness.observe(self._track)
 
@@ -176,6 +180,7 @@ class Session:
     name: str
     role: str  # "interviewer" | "candidate" | "demo"
     status: str  # "pending" | "admitted" | "denied" | "ended"
+    room: str
     id: str = field(default_factory=lambda: secrets.token_urlsafe(8))
     csrf: str = field(default_factory=lambda: secrets.token_urlsafe(32))
 
@@ -203,7 +208,8 @@ def create_app(
         doc["output"] = Text()
         return Room(doc)
 
-    room = new_room()
+    rooms: dict[str, Room] = {}  # room id -> room, demos included
+    demos: dict[str, None] = {}  # demo room ids, oldest first
     pending_changed = asyncio.Event()
 
     def notify_pending() -> None:
@@ -211,46 +217,61 @@ def create_app(
         pending_changed.set()
         pending_changed = asyncio.Event()
 
-    def clear(keep: str = "") -> Room:
-        nonlocal room
-        old, room = room, new_room()
-        for token in [t for t, s in sessions.items() if s.role != "demo" and t != keep]:
+    def open_room(rid: str = "") -> str:
+        rid = rid or secrets.token_urlsafe(16)
+        rooms[rid] = new_room()
+        drop_when_idle(rid)
+        return rid
+
+    def drop_when_idle(rid: str) -> None:
+        r = rooms[rid]
+
+        def drop_if_unchanged():
+            if rooms.get(rid) is r:  # not replaced by a clear meanwhile
+                drop_room(rid)
+
+        r.idle_timer = asyncio.get_running_loop().call_later(idle_clear, drop_if_unchanged)
+
+    def drop_room(rid: str) -> None:
+        rooms.pop(rid, None)
+        demos.pop(rid, None)
+        drop_sessions(rid)
+
+    def drop_sessions(rid: str, keep: str = "") -> None:
+        for token in [t for t, s in sessions.items() if s.room == rid and t != keep]:
             del sessions[token]
         notify_pending()
-        return old
-
-    demo_rooms: dict[str, Room] = {}  # demo session id -> its private room, oldest first
-    idle_timer: asyncio.TimerHandle | None = None
 
     def current(conn: HTTPConnection) -> Session | None:
         return sessions.get(conn.cookies.get(COOKIE, ""))
 
     async def ws(websocket: WebSocket):
-        nonlocal idle_timer
         s = current(websocket)
-        if s is None or s.status != "admitted":
+        rid = websocket.path_params["room"]
+        r = rooms.get(rid)
+        if s is None or s.status != "admitted" or s.room != rid or r is None:
             await websocket.close(1008)
             return
         token = websocket.cookies[COOKIE]
         sockets.setdefault(token, set()).add(websocket)
         await websocket.accept()
-        r = demo_rooms.get(s.id, room)
-        if r is room and idle_timer:
-            idle_timer.cancel()
+        if r.idle_timer:
+            r.idle_timer.cancel()
         try:
             await r.serve(websocket)
         finally:
             sockets[token].discard(websocket)
-            if r is room and not room.clients:
-                idle_timer = asyncio.get_running_loop().call_later(idle_clear, clear)
+            if not r.clients and rooms.get(rid) is r:
+                drop_when_idle(rid)
 
     def has_token(request: Request, s: Session) -> bool:
         return secrets.compare_digest(request.headers.get(TOKEN_HEADER, "").encode(), s.csrf.encode())
 
-    def require_interviewer(request: Request) -> None:
+    def require_interviewer(request: Request) -> Session:
         s = current(request)
         if s is None or s.role != "interviewer" or not has_token(request, s):
             raise HTTPException(403)
+        return s
 
     async def json_body(request: Request) -> dict:
         try:
@@ -269,7 +290,7 @@ def create_app(
         return response
 
     def me_json(s: Session) -> dict:
-        return {"name": s.name, "role": s.role, "status": s.status}
+        return {"name": s.name, "role": s.role, "status": s.status, "room": s.room}
 
     def parse_name(body: dict, default: str | None = None) -> str:
         name = body.get("name")
@@ -283,13 +304,17 @@ def create_app(
         given = body.get("password")
         if not isinstance(given, str) or not secrets.compare_digest(given.encode(), password.encode()):
             raise HTTPException(401, "wrong password")
-        return start_session(Session(parse_name(body, "Interviewer"), "interviewer", "admitted"))
+        return start_session(Session(parse_name(body, "Interviewer"), "interviewer", "admitted", open_room()))
 
     async def join(request: Request) -> Response:
-        name = parse_name(await json_body(request))
-        if sum(s.status == "pending" for s in sessions.values()) >= MAX_PENDING:
+        body = await json_body(request)
+        name = parse_name(body)
+        rid = body.get("room")
+        if not isinstance(rid, str) or rid not in rooms or rid in demos:
+            raise HTTPException(404, "This interview link has expired or is invalid.")
+        if sum(s.room == rid and s.status == "pending" for s in sessions.values()) >= MAX_PENDING:
             raise HTTPException(429, "Too many people are waiting to join. Try again later.")
-        response = start_session(Session(name, "candidate", "pending"))
+        response = start_session(Session(name, "candidate", "pending", rid))
         notify_pending()
         return response
 
@@ -300,7 +325,8 @@ def create_app(
             raise HTTPException(403)
         if s := sessions.pop(token, None):
             notify_pending()
-            demo_rooms.pop(s.id, None)
+            if s.role == "demo":
+                drop_room(s.room)
             for websocket in list(sockets.get(token, ())):
                 await websocket.close(1000)
         response = JSONResponse({})
@@ -308,14 +334,11 @@ def create_app(
         return response
 
     async def demo(request: Request) -> Response:
-        s = Session("Demo", "demo", "admitted")
-        demo_rooms[s.id] = new_room()
-        if len(demo_rooms) > MAX_DEMOS:
-            evicted = next(iter(demo_rooms))
-            del demo_rooms[evicted]
-            for token in [t for t, other in sessions.items() if other.id == evicted]:
-                del sessions[token]
-        return start_session(s)
+        rid = open_room()
+        demos[rid] = None
+        if len(demos) > MAX_DEMOS:
+            drop_room(next(iter(demos)))
+        return start_session(Session("Demo", "demo", "admitted", rid))
 
     async def me(request: Request) -> Response:
         s = current(request)
@@ -325,9 +348,10 @@ def create_app(
 
     async def pending(request: Request) -> Response:
         """Answers once the ids differ from `known` (comma-separated), or after `long_poll` seconds."""
-        require_interviewer(request)
+        rid = require_interviewer(request).room
+
         def listed() -> list[dict]:
-            return [{"id": s.id, "name": s.name} for s in sessions.values() if s.status == "pending"]
+            return [{"id": s.id, "name": s.name} for s in sessions.values() if s.room == rid and s.status == "pending"]
 
         if request.query_params.get("known") == ",".join(p["id"] for p in listed()):
             with contextlib.suppress(TimeoutError):
@@ -335,27 +359,30 @@ def create_app(
         return JSONResponse(listed())
 
     async def admit(request: Request) -> Response:
-        require_interviewer(request)
+        rid = require_interviewer(request).room
         decision = (await json_body(request)).get("admit")
         if not isinstance(decision, bool):
             raise HTTPException(400, "admit must be a boolean")
         for s in sessions.values():
-            if s.id == request.path_params["id"] and s.status == "pending":
+            if s.id == request.path_params["id"] and s.room == rid and s.status == "pending":
                 s.status = "admitted" if decision else "denied"
                 notify_pending()
                 return JSONResponse(me_json(s))
         raise HTTPException(404)
 
     async def clear_pad(request: Request) -> Response:
-        require_interviewer(request)
-        for websocket in list(clear(keep=request.cookies[COOKIE]).clients):
+        rid = require_interviewer(request).room
+        old = rooms[rid]
+        open_room(rid)
+        drop_sessions(rid, keep=request.cookies[COOKIE])
+        for websocket in list(old.clients):
             await websocket.close(1008)
         return JSONResponse({})
 
     async def end(request: Request) -> Response:
-        require_interviewer(request)
+        rid = require_interviewer(request).room
         for token, s in sessions.items():
-            if s.role == "candidate" and s.status in ("pending", "admitted"):
+            if s.room == rid and s.role == "candidate" and s.status in ("pending", "admitted"):
                 s.status = "ended"
                 notify_pending()
                 for websocket in list(sockets.get(token, ())):
@@ -373,7 +400,7 @@ def create_app(
             Route("/api/clear", clear_pad, methods=["POST"]),
             Route("/api/demo", demo, methods=["POST"]),
             Route("/api/logout", logout, methods=["POST"]),
-            WebSocketRoute(ROOM, ws),
+            WebSocketRoute("/ws/{room}", ws),
             Mount("/", Static(directory=static_dir, html=True, check_dir=False)),
         ],
         middleware=[Middleware(CrossOriginIsolation)],

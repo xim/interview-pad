@@ -1,7 +1,7 @@
 # interview-pad
 
 Real-time collaborative code editor for interviews. Code runs **in the browser** (WASM) of whoever clicks Run,
-and the output is shared. Python backend, one instance per interview, in-memory only. Open items: [TODO.md](TODO.md).
+and the output is shared. Python backend, in-memory only. Open items: [TODO.md](TODO.md).
 
 ![interview-pad: a C++ program compiled and run, with a remote cursor and Vim mode](docs/screenshot.png)
 
@@ -41,7 +41,7 @@ podman run --rm --read-only --cap-drop=all --security-opt=no-new-privileges \
 - `-p` sets the host port; `-e PORT=9000` changes the internal one.
 - Without `INTERVIEWER_PASSWORD`, a random password is generated and logged.
 - Serve over HTTPS (session cookies are `Secure`; browsers make an exception for `localhost`).
-- One instance per interview: run more on different ports, each with its own password.
+- Each interviewer login opens a room with its own link (`/<random id>`) to send to the candidate.
 
 ### C/C++ compiler (clang)
 
