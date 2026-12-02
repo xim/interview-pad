@@ -21,7 +21,7 @@ from pycrdt import (
 )
 from starlette.websockets import WebSocketDisconnect
 
-from app import ROOM_ID, TEMPLATES, TOKEN_HEADER, create_app
+from app import ROOM_CLOSED, ROOM_ID, TEMPLATES, TOKEN_HEADER, create_app
 
 
 @pytest.fixture
@@ -250,9 +250,10 @@ def test_interviewer_leaving_drops_room(app, interviewer):
         with cand.websocket_connect(ws(interviewer.room)) as w:
             sync_doc(w)
             assert interviewer.post("/api/logout").status_code == 200
-            with pytest.raises(WebSocketDisconnect):
+            with pytest.raises(WebSocketDisconnect) as closed:
                 while True:
                     w.receive_bytes()
+            assert closed.value.code == ROOM_CLOSED
         for c in (interviewer, cand, waiting):
             assert c.get("/api/me").status_code == 401
         assert TestClient(app).post("/api/join", json={"name": "Cy", "room": interviewer.room}).status_code == 404

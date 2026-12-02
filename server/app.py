@@ -44,6 +44,7 @@ MAX_DEMOS = 20  # solo sandboxes, each with its own room; the oldest is evicted
 IDLE_CLEAR_S = 900  # a room and its sessions are dropped after this long with nobody connected
 LONG_POLL_S = 25  # under common proxy timeouts (Google Cloud's load balancer: 30 s; nginx, Apache, AWS: 60 s)
 STATIC_DIR = os.environ.get("STATIC_DIR", Path(__file__).parent.parent / "web" / "dist")
+ROOM_CLOSED = 4404  # websocket close code: the interviewer left, so the room is gone (4400-4499: final)
 ROOM_ID = re.compile(r"[A-Za-z0-9_-]{22}")  # secrets.token_urlsafe(16); the page is served at /<id>
 
 TEMPLATES = {
@@ -319,7 +320,7 @@ def create_app(
             # an interviewer or demo leaving takes the room, and everyone in it, along
             r = drop_room(s.room) if s.role != "candidate" else None
             for websocket in list(r.clients if r else sockets.get(token, ())):
-                await websocket.close(1000)
+                await websocket.close(ROOM_CLOSED if r else 1000)
         response = JSONResponse({})
         response.delete_cookie(COOKIE, httponly=True, samesite="strict", secure=secure_cookies)
         return response

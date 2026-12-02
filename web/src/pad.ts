@@ -15,6 +15,7 @@ self.MonacoEnvironment = {
 };
 
 const COMMON_FLAGS = '-Wall -Wextra';
+const ROOM_CLOSED = 4404; // server/app.py
 
 export const LANGS = {
   c: { label: 'C', monaco: 'c', file: 'main.c', flags: `-std=c2y -O2 ${COMMON_FLAGS}` },
@@ -167,8 +168,10 @@ export function startPad(me: Me) {
     if (status === 'connected') $('offline').hidden = true;
     else offlineTimer = setTimeout(showOffline, 1500);
   });
-  provider.on('connection-close', async () => {
-    const now = await api<Me>('me').catch(() => me);
+  provider.on('connection-close', async (event) => {
+    if (!event) return; // we closed it ourselves (destroy() below re-enters here)
+    // the room is gone with its sessions, so the server can't tell us any more
+    const now = event.code === ROOM_CLOSED ? { ...me, status: 'ended' as const } : await api<Me>('me').catch(() => me);
     if (now.status === 'admitted') return;
     provider.destroy();
     guardUnload(false);

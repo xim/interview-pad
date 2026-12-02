@@ -357,6 +357,12 @@ try {
   await iv2.click('#login-form button');
   await iv2.waitForFunction(() => document.querySelector('.participant')?.textContent === 'Interviewer (you)');
   const room2 = iv2.url();
+  const cand2 = await open('second candidate', undefined, room2);
+  await cand2.type('#join-form input', 'Bo');
+  await cand2.click('#join-form button');
+  await iv2.waitForSelector('#requests-dialog[open] .request button');
+  await iv2.click('.request button');
+  await cand2.waitForFunction(() => document.querySelector('.participant')?.textContent);
   iv2.once('dialog', (d) => d.accept());
   await Promise.all([iv2.waitForNavigation(), iv2.click('#leave')]);
   await iv2.waitForSelector('#front:not([hidden])');
@@ -364,7 +370,8 @@ try {
   await stray.type('#join-form input', 'Lost');
   await stray.click('#join-form button');
   await stray.waitForFunction(() => document.querySelector('#landing-error').textContent.includes('expired'));
-  step('interviewer leaving deletes the room');
+  await cand2.waitForFunction(() => document.querySelector('#waiting-text').textContent === 'The interview has ended.');
+  step('interviewer leaving deletes the room, ending it for the candidate');
 
   if (server) {
     const stopped = new Promise((resolve) => server.once('exit', resolve));
