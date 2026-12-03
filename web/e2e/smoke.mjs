@@ -5,6 +5,8 @@ import puppeteer from 'puppeteer-core';
 
 const password = process.env.PASSWORD ?? 'pw';
 const full = !!process.env.FULL; // C/C++ (compiler, clangd, flags) too: slow
+// every C++ case after the template starts with this, so they share one precompiled header
+const CPP = '#include <atomic>\n#include <cstdio>\n#include <stdexcept>\n#include <string>\n#include <thread>\n#include <vector>\n';
 const port = 20000 + Math.floor(Math.random() * 10000);
 let server;
 
@@ -46,7 +48,9 @@ async function open(label, userAgent, target = url) {
 }
 
 async function setCode(page, code) {
-  await page.click('.view-lines');
+  // not a click: .view-lines is as wide as the longest line (its center can be off a narrowed editor), and remote
+  // cursor labels cover its corner
+  await page.focus('.monaco-editor .native-edit-context, .monaco-editor textarea');
   await page.keyboard.down('Control');
   await page.keyboard.press('a');
   await page.keyboard.up('Control');
@@ -234,15 +238,11 @@ try {
   if (full) {
     await runCase(iv, cand, 'cpp', null, 'built precompiled headers', 120000);
     await runCase(iv, cand, 'cpp', null, 's, precompiled headers');
-    await runCase(iv, cand, 'cpp', 'int main() { return x; }', '[compilation failed]');
-    await runCase(cand, iv, 'cpp', '#include <vector>\nint main() { std::vector<int> v; return v.at(1); }', "terminate called after throwing an instance of 'std::out_of_range'\n  what():  vector\n");
-    await runCase(cand, iv, 'cpp', '#include <cstdio>\n#include <stdexcept>\nint main() { try { throw std::runtime_error("boom"); } catch (const std::exception& e) { std::puts(e.what()); } }', 'boom');
-    await runCase(cand, iv, 'cpp', '#include <cstdio>\n#include <stdexcept>\n#include <string>\nint main() { try { (void)std::stoi("x"); } catch (const std::invalid_argument& e) { std::puts("caught from libc++"); } }', 'caught from libc++');
-    await runCase(cand, iv, 'cpp', '#include <atomic>\n#include <cstdio>\n#include <thread>\n#include <vector>\nint main() { std::atomic<int> n = 0; { std::vector<std::jthread> ts; for (int i = 0; i < 4; i++) ts.emplace_back([&] { for (int j = 0; j < 100000; j++) n++; }); } std::printf("threads %d\\n", n.load()); }', 'threads 400000');
-    await runCase(cand, iv, 'cpp', '#include <cstdio>\nint main() { std::printf("buffered "); throw 42; }', "buffered terminate called after throwing an instance of 'int'");
-    await runCase(cand, iv, 'cpp', '#include <cstdio>\nint main() { std::puts("bye"); return 7; }', 'bye');
-    await iv.waitForFunction(() => document.querySelector('#run-status').textContent.startsWith('Exit 7'));
-    step('cpp exit code shared');
+    await runCase(cand, iv, 'cpp', `${CPP}int main() { std::vector<int> v; return v.at(1); }`, "terminate called after throwing an instance of 'std::out_of_range'\n  what():  vector\n");
+    await runCase(cand, iv, 'cpp', `${CPP}int main() { try { throw std::runtime_error("boom"); } catch (const std::exception& e) { std::puts(e.what()); } }`, 'boom');
+    await runCase(cand, iv, 'cpp', `${CPP}int main() { try { (void)std::stoi("x"); } catch (const std::invalid_argument& e) { std::puts("caught from libc++"); } }`, 'caught from libc++');
+    await runCase(cand, iv, 'cpp', `${CPP}int main() { std::atomic<int> n = 0; { std::vector<std::jthread> ts; for (int i = 0; i < 4; i++) ts.emplace_back([&] { for (int j = 0; j < 100000; j++) n++; }); } std::printf("threads %d\\n", n.load()); }`, 'threads 400000');
+    await runCase(cand, iv, 'cpp', `${CPP}int main() { std::printf("buffered "); throw 42; }`, "buffered terminate called after throwing an instance of 'int'");
     for (const [label, page] of pages) if (page.compilerFetches > 1) throw new Error(`${label} downloaded the compiler ${page.compilerFetches} times`);
     step('compiler downloaded once per browser');
 
@@ -283,7 +283,7 @@ try {
     } else {
       console.log('- clangd not built, skipping its checks');
     }
-    await runCase(cand, iv, 'cpp', '#include <vector>\nint main() { std::vector<int> v(3); return v[1000]; }', 'vector[] index out of bounds');
+    await runCase(cand, iv, 'cpp', `${CPP}int main() { std::vector<int> v(3); return v[1000]; }`, 'vector[] index out of bounds');
 
     await cand.click('#flags', { count: 3 });
     await cand.keyboard.type('-std=c++26 -Wall -Werror');
@@ -294,6 +294,10 @@ try {
     await iv.waitForFunction(() => document.querySelector('#output').textContent.includes('[compilation failed]'));
     step('flags applied');
     await runCase(cand, iv, 'c', null, 'Hello from C\n');
+    await runCase(cand, iv, 'c', 'int main(void) { return x; }', '[compilation failed]');
+    await runCase(cand, iv, 'c', '#include <stdio.h>\nint main(void) { puts("bye"); return 7; }', 'bye');
+    await iv.waitForFunction(() => document.querySelector('#run-status').textContent.startsWith('Exit 7'));
+    step('exit code shared');
     await runCase(cand, iv, 'c', '#include <stdlib.h>\n__attribute__((noinline)) void f(void) { abort(); }\nint main(void) { f(); }', '[Aborted]\n    at f\n    at main\n');
     await runCase(cand, iv, 'c', '#include <stdio.h>\nint main(int argc, char** argv) { int* p = argc > 5 ? &argc : 0; printf("%d", *p); }', 'main.c:2:79: runtime error: load of null pointer of type \'int\'');
     await runCase(cand, iv, 'c', 'int f(int n) { return f(n + 1) + 1; }\nint main(void) { return f(0); }', '[Crashed: Maximum call stack size exceeded]');
@@ -325,7 +329,7 @@ try {
   await iv.waitForFunction(() => Math.abs(document.querySelector('#left').getBoundingClientRect().width - 400) < 10);
   step('splitter resizes panes');
   await runCase(iv, cand, 'python', 'import sys; print(sys.argv[1:], sum(int(l) for l in sys.stdin))', "['a', 'b c'] 7");
-  if (full) await runCase(iv, cand, 'cpp', '#include <iostream>\nint main(int argc, char** argv) { int a, b; std::cin >> a >> b; std::cout << argc << argv[2] << a + b << "\\n"; }', '3b c7');
+  if (full) await runCase(iv, cand, 'c', '#include <stdio.h>\nint main(int argc, char **argv) { int a, b; scanf("%d %d", &a, &b); printf("%d%s%d\\n", argc, argv[2], a + b); }', '3b c7');
   await runCase(iv, cand, 'ts', 'console.log(process.argv.slice(2), Number(prompt()) + Number(prompt()), prompt())', '["a","b c"] 7 null');
 
   const stray = await open('expired link', undefined, new URL('AAAAAAAAAAAAAAAAAAAAAA', url).href);
