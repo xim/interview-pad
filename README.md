@@ -97,7 +97,8 @@ MIT, see [LICENSE](LICENSE). Third-party notices are generated into `licenses.tx
 ## Limitations
 
 - stdin and arguments are given up front (Input tab); no interactive stdin. TS gets `process.argv` and `prompt()`.
-- Runs are killed after 10 s of execution (download and compile time don't count); output is capped at 64 KB.
+- Runs are killed after 10 s of execution (`RUN_TIME_LIMIT`; download and compile time don't count); output is capped
+  at 64 KB.
 - C++ needs WebAssembly exception handling with `exnref` (current Chrome, Firefox and Safari).
 - No ASan. Null/out-of-bounds accesses that UBSan and hardening don't catch silently succeed (WASM memory).
 - C/C++ threads: at most 16 at once (more fail with `EAGAIN`); `hardware_concurrency()` is 1; no `pthread_exit`

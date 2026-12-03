@@ -198,6 +198,7 @@ def create_app(
     if not password:
         password = secrets.token_urlsafe(12)
         log.warning("INTERVIEWER_PASSWORD not set, generated: %s", password)
+    time_limit = float(os.environ.get("RUN_TIME_LIMIT", 10))  # seconds of execution per run, enforced by the runner
 
     sessions: dict[str, Session] = {}
     sockets: dict[str, set[WebSocket]] = {}  # session token -> open sync websockets
@@ -282,7 +283,7 @@ def create_app(
         return response
 
     def me_json(s: Session) -> dict:
-        return {"name": s.name, "role": s.role, "status": s.status, "room": s.room}
+        return {"name": s.name, "role": s.role, "status": s.status, "room": s.room, "time_limit": time_limit}
 
     def parse_name(body: dict, default: str | None = None) -> str:
         name = body.get("name")

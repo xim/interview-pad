@@ -1,6 +1,6 @@
 # TODO
 
-- Configurable run time limit (env var or interviewer setting), or other options than a fixed 10 s wall clock.
+- Run time limit as an interviewer setting (now only `RUN_TIME_LIMIT`), or other options than a wall clock.
 - Make the rest of the page follow the Monaco theme (and system theme?).
 - Use xterm.js for interactive stdin?
 - LLVM (tools/clang incl. its wasi-sdk sysroot, tools/clangd/build.sh) and Pyodide versions must be upgraded together.

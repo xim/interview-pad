@@ -60,7 +60,13 @@ def test_login(app):
     assert c.get("/api/me").status_code == 401
     room = c.post("/api/login", json={"password": "pw"}).json()["room"]
     assert ROOM_ID.fullmatch(room)
-    assert c.get("/api/me").json() == {"name": "Interviewer", "role": "interviewer", "status": "admitted", "room": room}
+    me = {"name": "Interviewer", "role": "interviewer", "status": "admitted", "room": room, "time_limit": 10}
+    assert c.get("/api/me").json() == me
+
+
+def test_time_limit_from_env(monkeypatch):
+    monkeypatch.setenv("RUN_TIME_LIMIT", "2.5")
+    assert TestClient(create_app(password="pw")).post("/api/login", json={"password": "pw"}).json()["time_limit"] == 2.5
 
 
 @pytest.mark.parametrize("name, expected", [(" Grace ", "Grace"), ("", "Interviewer"), (None, "Interviewer")])

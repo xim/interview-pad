@@ -8,7 +8,6 @@ import { clangRunner } from './runners/clang';
 import { pythonRunner } from './runners/python';
 import { tsRunner } from './runners/ts';
 
-const TIMEOUT_MS = 10_000;
 const MAX_OUTPUT = 64 * 1024;
 const FLUSH_MS = 50;
 
@@ -116,7 +115,7 @@ export function setupRun(opts: {
     const start = () => {
       started = performance.now();
       setRun({ phase: undefined });
-      timer ??= setTimeout(() => ctrl.abort(`Killed: ran longer than the ${TIMEOUT_MS / 1000} s time limit`), TIMEOUT_MS);
+      timer ??= setTimeout(() => ctrl.abort(`Killed: ran longer than the ${me.time_limit} s time limit`), me.time_limit * 1000);
     };
     doc.transact(() => {
       output.delete(0, output.length);
