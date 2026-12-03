@@ -14,7 +14,8 @@ See [README.md](README.md) for building, running and testing.
 - **Fix root causes** in shared code rather than patching callers; update the callers, tests and docs a change breaks.
 - **Unrelated problems you notice**: mention them, don't fix them in the same change.
 - **Verify before claiming done**: `uv run pytest` in `server/`, `npm run check` and `npm run build && npm run e2e` in
-  `web/`. Report failures as they are.
+  `web/`; `npm run e2e:full` instead when touching C/C++ (runners, toolchain, clangd) and before pushing. Report
+  failures as they are.
 
 ## Don't break
 

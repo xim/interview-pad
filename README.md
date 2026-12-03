@@ -87,6 +87,7 @@ cd web && npm install && npm run dev    # http://localhost:5173, proxies api/ an
 cd server && uv run pytest
 cd web && npm run check                 # type-check
 cd web && npm run build && npm run e2e  # fresh server + headless Chrome sessions
+cd web && npm run e2e:full              # also C/C++: compiler, clangd, flags (slow)
 ```
 
 ## License

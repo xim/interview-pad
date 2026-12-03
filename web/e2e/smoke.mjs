@@ -1,9 +1,10 @@
-// Two-browser smoke test: node e2e/smoke.mjs [url]
+// Two-browser smoke test: [FULL=1] node e2e/smoke.mjs [url]
 // Without a url, starts a fresh server from ../server (serving ./dist, so build first).
 import { spawn } from 'node:child_process';
 import puppeteer from 'puppeteer-core';
 
 const password = process.env.PASSWORD ?? 'pw';
+const full = !!process.env.FULL; // C/C++ (compiler, clangd, flags) too: slow
 const port = 20000 + Math.floor(Math.random() * 10000);
 let server;
 
@@ -230,81 +231,85 @@ try {
   await toggleSetting(cand, 'completion');
   step('completion can be turned off');
 
-  await runCase(iv, cand, 'cpp', null, 'built precompiled headers', 120000);
-  await runCase(iv, cand, 'cpp', null, 's, precompiled headers');
-  await runCase(iv, cand, 'cpp', 'int main() { return x; }', '[compilation failed]');
-  await runCase(cand, iv, 'cpp', '#include <vector>\nint main() { std::vector<int> v; return v.at(1); }', "terminate called after throwing an instance of 'std::out_of_range'\n  what():  vector\n");
-  await runCase(cand, iv, 'cpp', '#include <cstdio>\n#include <stdexcept>\nint main() { try { throw std::runtime_error("boom"); } catch (const std::exception& e) { std::puts(e.what()); } }', 'boom');
-  await runCase(cand, iv, 'cpp', '#include <cstdio>\n#include <stdexcept>\n#include <string>\nint main() { try { (void)std::stoi("x"); } catch (const std::invalid_argument& e) { std::puts("caught from libc++"); } }', 'caught from libc++');
-  await runCase(cand, iv, 'cpp', '#include <atomic>\n#include <cstdio>\n#include <thread>\n#include <vector>\nint main() { std::atomic<int> n = 0; { std::vector<std::jthread> ts; for (int i = 0; i < 4; i++) ts.emplace_back([&] { for (int j = 0; j < 100000; j++) n++; }); } std::printf("threads %d\\n", n.load()); }', 'threads 400000');
-  await runCase(cand, iv, 'cpp', '#include <cstdio>\nint main() { std::printf("buffered "); throw 42; }', "buffered terminate called after throwing an instance of 'int'");
-  await runCase(cand, iv, 'cpp', '#include <cstdio>\nint main() { std::puts("bye"); return 7; }', 'bye');
-  await iv.waitForFunction(() => document.querySelector('#run-status').textContent.startsWith('Exit 7'));
-  step('cpp exit code shared');
-  for (const [label, page] of pages) if (page.compilerFetches > 1) throw new Error(`${label} downloaded the compiler ${page.compilerFetches} times`);
-  step('compiler downloaded once per browser');
+  if (full) {
+    await runCase(iv, cand, 'cpp', null, 'built precompiled headers', 120000);
+    await runCase(iv, cand, 'cpp', null, 's, precompiled headers');
+    await runCase(iv, cand, 'cpp', 'int main() { return x; }', '[compilation failed]');
+    await runCase(cand, iv, 'cpp', '#include <vector>\nint main() { std::vector<int> v; return v.at(1); }', "terminate called after throwing an instance of 'std::out_of_range'\n  what():  vector\n");
+    await runCase(cand, iv, 'cpp', '#include <cstdio>\n#include <stdexcept>\nint main() { try { throw std::runtime_error("boom"); } catch (const std::exception& e) { std::puts(e.what()); } }', 'boom');
+    await runCase(cand, iv, 'cpp', '#include <cstdio>\n#include <stdexcept>\n#include <string>\nint main() { try { (void)std::stoi("x"); } catch (const std::invalid_argument& e) { std::puts("caught from libc++"); } }', 'caught from libc++');
+    await runCase(cand, iv, 'cpp', '#include <atomic>\n#include <cstdio>\n#include <thread>\n#include <vector>\nint main() { std::atomic<int> n = 0; { std::vector<std::jthread> ts; for (int i = 0; i < 4; i++) ts.emplace_back([&] { for (int j = 0; j < 100000; j++) n++; }); } std::printf("threads %d\\n", n.load()); }', 'threads 400000');
+    await runCase(cand, iv, 'cpp', '#include <cstdio>\nint main() { std::printf("buffered "); throw 42; }', "buffered terminate called after throwing an instance of 'int'");
+    await runCase(cand, iv, 'cpp', '#include <cstdio>\nint main() { std::puts("bye"); return 7; }', 'bye');
+    await iv.waitForFunction(() => document.querySelector('#run-status').textContent.startsWith('Exit 7'));
+    step('cpp exit code shared');
+    for (const [label, page] of pages) if (page.compilerFetches > 1) throw new Error(`${label} downloaded the compiler ${page.compilerFetches} times`);
+    step('compiler downloaded once per browser');
 
-  if ((await fetch(new URL('clangd/clangd.wasm', url), { method: 'HEAD' })).ok) {
-    await setCode(cand, '#include <limits>\nint main() { std::numeric_li');
-    await cand.waitForFunction(() => !document.querySelector('#lsp-status').textContent, { timeout: 120000 });
-    await cand.keyboard.down('Control');
-    await cand.keyboard.press('Space');
-    await cand.keyboard.up('Control');
-    await cand.waitForFunction(
-      () => [...document.querySelectorAll('.suggest-widget .monaco-list-row')].some((r) => r.textContent.includes('numeric_limits')),
-      { timeout: 60000 },
-    );
-    await cand.keyboard.press('Escape');
-    step('cpp completion (clangd)');
-    await setCode(cand, 'int main() { undeclared_fn(); }');
-    await cand.waitForSelector('.squiggly-error', { timeout: 30000 });
-    step('cpp diagnostics (clangd)');
-    await setCode(cand, 'int main() { fpri');
-    await cand.keyboard.down('Control');
-    await cand.keyboard.press('Space');
-    await cand.keyboard.up('Control');
-    await cand.waitForFunction(
-      () => document.querySelector('.suggest-widget .monaco-list-row.focused')?.textContent.includes('fprintf'),
-      { timeout: 30000 },
-    );
+    if ((await fetch(new URL('clangd/clangd.wasm', url), { method: 'HEAD' })).ok) {
+      await setCode(cand, '#include <limits>\nint main() { std::numeric_li');
+      await cand.waitForFunction(() => !document.querySelector('#lsp-status').textContent, { timeout: 120000 });
+      await cand.keyboard.down('Control');
+      await cand.keyboard.press('Space');
+      await cand.keyboard.up('Control');
+      await cand.waitForFunction(
+        () => [...document.querySelectorAll('.suggest-widget .monaco-list-row')].some((r) => r.textContent.includes('numeric_limits')),
+        { timeout: 60000 },
+      );
+      await cand.keyboard.press('Escape');
+      step('cpp completion (clangd)');
+      await setCode(cand, 'int main() { undeclared_fn(); }');
+      await cand.waitForSelector('.squiggly-error', { timeout: 30000 });
+      step('cpp diagnostics (clangd)');
+      await setCode(cand, 'int main() { fpri');
+      await cand.keyboard.down('Control');
+      await cand.keyboard.press('Space');
+      await cand.keyboard.up('Control');
+      await cand.waitForFunction(
+        () => document.querySelector('.suggest-widget .monaco-list-row.focused')?.textContent.includes('fprintf'),
+        { timeout: 30000 },
+      );
+      await cand.keyboard.press('Enter');
+      await iv.waitForFunction(() => editorText().includes('#include <cstdio>') || editorText().includes('#include <stdio.h>'));
+      step('cpp header insertion (clangd)');
+      await setCode(cand, '#include <vector>\nint main() { std::vector<int> v{1, 2, 3}; }');
+      const hints = () => cand.evaluate(() => editorText().includes('[0]='));
+      await new Promise((r) => setTimeout(r, 3000));
+      if (await hints()) throw new Error('inlay hints shown by default');
+      await toggleSetting(cand, 'inlay-hints');
+      await cand.waitForFunction(() => editorText().includes('[0]='), { timeout: 30000 });
+      await toggleSetting(cand, 'inlay-hints');
+      step('inlay hints off by default, on via settings');
+    } else {
+      console.log('- clangd not built, skipping its checks');
+    }
+    await runCase(cand, iv, 'cpp', '#include <vector>\nint main() { std::vector<int> v(3); return v[1000]; }', 'vector[] index out of bounds');
+
+    await cand.click('#flags', { count: 3 });
+    await cand.keyboard.type('-std=c++26 -Wall -Werror');
     await cand.keyboard.press('Enter');
-    await iv.waitForFunction(() => editorText().includes('#include <cstdio>') || editorText().includes('#include <stdio.h>'));
-    step('cpp header insertion (clangd)');
-    await setCode(cand, '#include <vector>\nint main() { std::vector<int> v{1, 2, 3}; }');
-    const hints = () => cand.evaluate(() => editorText().includes('[0]='));
-    await new Promise((r) => setTimeout(r, 3000));
-    if (await hints()) throw new Error('inlay hints shown by default');
-    await toggleSetting(cand, 'inlay-hints');
-    await cand.waitForFunction(() => editorText().includes('[0]='), { timeout: 30000 });
-    await toggleSetting(cand, 'inlay-hints');
-    step('inlay hints off by default, on via settings');
+    await iv.waitForFunction(() => document.querySelector('#flags').value.includes('-Werror'));
+    step('flags synced');
+    await runCase(iv, cand, 'cpp', 'int main() { int unused; }', '> clang++ -std=c++26 -Wall -Werror main.cpp\n');
+    await iv.waitForFunction(() => document.querySelector('#output').textContent.includes('[compilation failed]'));
+    step('flags applied');
+    await runCase(cand, iv, 'c', null, 'Hello from C\n');
+    await runCase(cand, iv, 'c', '#include <stdlib.h>\n__attribute__((noinline)) void f(void) { abort(); }\nint main(void) { f(); }', '[Aborted]\n    at f\n    at main\n');
+    await runCase(cand, iv, 'c', '#include <stdio.h>\nint main(int argc, char** argv) { int* p = argc > 5 ? &argc : 0; printf("%d", *p); }', 'main.c:2:79: runtime error: load of null pointer of type \'int\'');
+    await runCase(cand, iv, 'c', 'int f(int n) { return f(n + 1) + 1; }\nint main(void) { return f(0); }', '[Crashed: Maximum call stack size exceeded]');
+    await runCase(cand, iv, 'c', '#include <pthread.h>\n#include <stdio.h>\nvoid *f(void *a) { int x = 2147483647; x += (int)(long)a; return 0; }\nint main(void) { pthread_t t; pthread_create(&t, 0, f, (void *)1); pthread_join(t, 0); puts("not reached"); }', 'main.c:3:42: runtime error: signed integer overflow\n\n[Aborted]\n');
+    await runCase(cand, iv, 'c', '#include <pthread.h>\n#include <stdio.h>\nvoid *f(void *a) { for (;;); return a; }\nint main(void) { pthread_t t; pthread_create(&t, 0, f, 0); puts("main returns"); }', 'main returns');
+    await runCase(cand, iv, 'c', '#include <stdio.h>\nint main(void) { FILE *f = fopen("a.txt", "r"); printf("%s ", f ? "stale" : "fresh"); f = fopen("a.txt", "w"); fputs("filed", f); fclose(f); char s[8]; f = fopen("a.txt", "r"); fscanf(f, "%7s", s); printf("%s %s\\n", s, fopen("/tmp/b", "w") ? "tmp" : "-"); }', 'fresh filed tmp');
+    await runCase(cand, iv, 'c', null, 'fresh filed tmp'); // a second run starts empty again
+    await runCase(cand, iv, 'c', '#include <fcntl.h>\n#include <stdio.h>\n#include <sys/mman.h>\nint main(void) { FILE *f = fopen("m.txt", "w"); fputs("mapped", f); fclose(f); char *p = mmap(0, 6, PROT_READ, MAP_PRIVATE, open("m.txt", O_RDONLY), 0); printf("%.6s\\n", p); }', 'mapped\n');
+    await runCase(cand, iv, 'c', '#include <signal.h>\n#include <stdio.h>\n#include <time.h>\nstatic void h(int s) { printf("signal %d ", s); }\nint main(void) { signal(SIGINT, h); raise(SIGINT); printf("clock %s\\n", clock() >= 0 ? "ok" : "-"); }', 'signal 2 clock ok');
+    await runCase(cand, iv, 'c', '#include <pthread.h>\n#include <stdio.h>\nvoid *f(void *a) { puts(fopen("x", "w") ? "opened" : "failed"); return a; }\nint main(void) { pthread_t t; pthread_create(&t, 0, f, 0); pthread_join(t, 0); }', '[file I/O is only available on the main thread]\nfailed');
+    await runCase(cand, iv, 'c', '#include <stdio.h>\n#include <string.h>\nint main(void) { char big[1 << 20]; memset(big, 1, sizeof big); printf("%d", big[12345]); }', '1');
+    await runCase(cand, iv, 'c', '#include <stdio.h>\n#include <string.h>\nint main(void) { char big[16 << 20]; memset(big, 1, sizeof big); printf("%d", big[12345]); }', '[Segmentation fault]');
+    await iv.waitForFunction(() => document.querySelector('#run-status').textContent.startsWith('Exit 139'));
   } else {
-    console.log('- clangd not built, skipping its checks');
+    console.log('- C/C++ skipped (npm run e2e:full)');
   }
-  await runCase(cand, iv, 'cpp', '#include <vector>\nint main() { std::vector<int> v(3); return v[1000]; }', 'vector[] index out of bounds');
-
-  await cand.click('#flags', { count: 3 });
-  await cand.keyboard.type('-std=c++26 -Wall -Werror');
-  await cand.keyboard.press('Enter');
-  await iv.waitForFunction(() => document.querySelector('#flags').value.includes('-Werror'));
-  step('flags synced');
-  await runCase(iv, cand, 'cpp', 'int main() { int unused; }', '> clang++ -std=c++26 -Wall -Werror main.cpp\n');
-  await iv.waitForFunction(() => document.querySelector('#output').textContent.includes('[compilation failed]'));
-  step('flags applied');
-  await runCase(cand, iv, 'c', null, 'Hello from C\n');
-  await runCase(cand, iv, 'c', '#include <stdlib.h>\n__attribute__((noinline)) void f(void) { abort(); }\nint main(void) { f(); }', '[Aborted]\n    at f\n    at main\n');
-  await runCase(cand, iv, 'c', '#include <stdio.h>\nint main(int argc, char** argv) { int* p = argc > 5 ? &argc : 0; printf("%d", *p); }', 'main.c:2:79: runtime error: load of null pointer of type \'int\'');
-  await runCase(cand, iv, 'c', 'int f(int n) { return f(n + 1) + 1; }\nint main(void) { return f(0); }', '[Crashed: Maximum call stack size exceeded]');
-  await runCase(cand, iv, 'c', '#include <pthread.h>\n#include <stdio.h>\nvoid *f(void *a) { int x = 2147483647; x += (int)(long)a; return 0; }\nint main(void) { pthread_t t; pthread_create(&t, 0, f, (void *)1); pthread_join(t, 0); puts("not reached"); }', 'main.c:3:42: runtime error: signed integer overflow\n\n[Aborted]\n');
-  await runCase(cand, iv, 'c', '#include <pthread.h>\n#include <stdio.h>\nvoid *f(void *a) { for (;;); return a; }\nint main(void) { pthread_t t; pthread_create(&t, 0, f, 0); puts("main returns"); }', 'main returns');
-  await runCase(cand, iv, 'c', '#include <stdio.h>\nint main(void) { FILE *f = fopen("a.txt", "r"); printf("%s ", f ? "stale" : "fresh"); f = fopen("a.txt", "w"); fputs("filed", f); fclose(f); char s[8]; f = fopen("a.txt", "r"); fscanf(f, "%7s", s); printf("%s %s\\n", s, fopen("/tmp/b", "w") ? "tmp" : "-"); }', 'fresh filed tmp');
-  await runCase(cand, iv, 'c', null, 'fresh filed tmp'); // a second run starts empty again
-  await runCase(cand, iv, 'c', '#include <fcntl.h>\n#include <stdio.h>\n#include <sys/mman.h>\nint main(void) { FILE *f = fopen("m.txt", "w"); fputs("mapped", f); fclose(f); char *p = mmap(0, 6, PROT_READ, MAP_PRIVATE, open("m.txt", O_RDONLY), 0); printf("%.6s\\n", p); }', 'mapped\n');
-  await runCase(cand, iv, 'c', '#include <signal.h>\n#include <stdio.h>\n#include <time.h>\nstatic void h(int s) { printf("signal %d ", s); }\nint main(void) { signal(SIGINT, h); raise(SIGINT); printf("clock %s\\n", clock() >= 0 ? "ok" : "-"); }', 'signal 2 clock ok');
-  await runCase(cand, iv, 'c', '#include <pthread.h>\n#include <stdio.h>\nvoid *f(void *a) { puts(fopen("x", "w") ? "opened" : "failed"); return a; }\nint main(void) { pthread_t t; pthread_create(&t, 0, f, 0); pthread_join(t, 0); }', '[file I/O is only available on the main thread]\nfailed');
-  await runCase(cand, iv, 'c', '#include <stdio.h>\n#include <string.h>\nint main(void) { char big[1 << 20]; memset(big, 1, sizeof big); printf("%d", big[12345]); }', '1');
-  await runCase(cand, iv, 'c', '#include <stdio.h>\n#include <string.h>\nint main(void) { char big[16 << 20]; memset(big, 1, sizeof big); printf("%d", big[12345]); }', '[Segmentation fault]');
-  await iv.waitForFunction(() => document.querySelector('#run-status').textContent.startsWith('Exit 139'));
 
   await cand.click('.tab[data-tab=input]');
   await cand.type('#args', 'a "b c"');
@@ -320,7 +325,7 @@ try {
   await iv.waitForFunction(() => Math.abs(document.querySelector('#left').getBoundingClientRect().width - 400) < 10);
   step('splitter resizes panes');
   await runCase(iv, cand, 'python', 'import sys; print(sys.argv[1:], sum(int(l) for l in sys.stdin))', "['a', 'b c'] 7");
-  await runCase(iv, cand, 'cpp', '#include <iostream>\nint main(int argc, char** argv) { int a, b; std::cin >> a >> b; std::cout << argc << argv[2] << a + b << "\\n"; }', '3b c7');
+  if (full) await runCase(iv, cand, 'cpp', '#include <iostream>\nint main(int argc, char** argv) { int a, b; std::cin >> a >> b; std::cout << argc << argv[2] << a + b << "\\n"; }', '3b c7');
   await runCase(iv, cand, 'ts', 'console.log(process.argv.slice(2), Number(prompt()) + Number(prompt()), prompt())', '["a","b c"] 7 null');
 
   const stray = await open('expired link', undefined, new URL('AAAAAAAAAAAAAAAAAAAAAA', url).href);
