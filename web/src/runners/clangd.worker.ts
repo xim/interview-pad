@@ -9,7 +9,7 @@ type Lang = 'c' | 'cpp';
 type Message = {
   id?: number | string;
   method?: string;
-  params?: { textDocument?: { uri?: string } };
+  params?: { textDocument?: { uri?: string; version?: number }; uri?: string; version?: number };
   error?: { code: number };
 };
 
@@ -26,6 +26,9 @@ let flags: Record<Lang, string[]> | undefined;
 let initializeId: Message['id'];
 let initialized = false;
 let completion = true;
+// document -> latest version sent, until clangd publishes diagnostics for it (it has then parsed exactly that text)
+const unanalyzed = new Map<string, number>();
+let analyses = 0;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -72,6 +75,11 @@ const stdout = (byte: number) => {
 };
 
 function fromClangd(message: Message) {
+  const { uri, version } = message.params ?? {};
+  if (message.method === 'textDocument/publishDiagnostics' && unanalyzed.get(uri!) === version) {
+    unanalyzed.delete(uri!);
+    if (!unanalyzed.size) postMessage({ analyzed: ++analyses });
+  }
   if (message.error && CANCELLED.has(message.error.code)) message = { jsonrpc: '2.0', id: message.id, result: null } as Message;
   if (message.id !== undefined && message.id === initializeId && !message.method) {
     initialized = true;
@@ -88,6 +96,11 @@ function fromMonaco(message: Message) {
     return;
   }
   if (message.method === 'initialize') initializeId = message.id;
+  const version = message.params?.textDocument?.version;
+  if (uri && version !== undefined) {
+    unanalyzed.set(uri, version);
+    postMessage({ analyzed: null });
+  }
   toClangd(message);
 }
 

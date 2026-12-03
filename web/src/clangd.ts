@@ -8,7 +8,12 @@ let config: { flags?: Record<'c' | 'cpp', string[]>; completion?: boolean } = {}
 export function startClangd(onStatus: (text: string) => void) {
   if (worker) return;
   worker = new ClangdWorker();
-  worker.onmessage = ({ data }) => 'status' in data && onStatus(data.status);
+  worker.onmessage = ({ data }) => {
+    if ('status' in data) onStatus(data.status);
+    // for the e2e test: a count of analyses, present while clangd has parsed the latest text of each document
+    if (data.analyzed === null) delete document.documentElement.dataset.clangdAnalyzed;
+    else if ('analyzed' in data) document.documentElement.dataset.clangdAnalyzed = data.analyzed;
+  };
   const lsp = new MessageChannel();
   worker.postMessage({ port: lsp.port2, init: new URL('clangd/', document.baseURI).href, ...config }, [lsp.port2]);
   lsp.port1.start();

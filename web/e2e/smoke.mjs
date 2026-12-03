@@ -57,6 +57,15 @@ async function setCode(page, code) {
   await page.keyboard.sendCharacter(code);
 }
 
+// Sets code and waits until clangd has parsed exactly it (it'd otherwise answer from the previous #includes).
+async function setCodeAnalyzed(page, code, timeout = 30000) {
+  const analyzed = () => document.documentElement.dataset.clangdAnalyzed;
+  await page.waitForFunction(analyzed, { timeout });
+  const before = await page.evaluate(analyzed);
+  await setCode(page, code);
+  await page.waitForFunction((b) => (document.documentElement.dataset.clangdAnalyzed ?? b) !== b, { timeout }, before);
+}
+
 // Runs `code` in `lang` from `runner`, expects `expected` in both pages' output.
 async function runCase(runner, other, lang, code, expected, timeout = 30000) {
   await runner.select('#lang', lang);
@@ -151,8 +160,11 @@ try {
   await iv.keyboard.down('Control'); await iv.keyboard.press('Home'); await iv.keyboard.up('Control');
   await iv.keyboard.type('# top\n');
   await cand.keyboard.type('# tail');
-  await new Promise((r) => setTimeout(r, 1500));
-  if ((await lines(iv)) !== (await lines(cand))) throw new Error(`editors diverged:\n${await lines(iv)}\n---\n${await lines(cand)}`);
+  const settled = async () => (await lines(iv)) === (await lines(cand)) && (await lines(iv)).includes('# top') && (await lines(iv)).includes('# tail');
+  for (const deadline = Date.now() + 10000; !(await settled()); ) {
+    if (Date.now() > deadline) throw new Error(`editors diverged:\n${await lines(iv)}\n---\n${await lines(cand)}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
   step('paste and concurrent typing converge');
 
   const toggleSetting = async (page, id) => {
@@ -247,8 +259,7 @@ try {
     step('compiler downloaded once per browser');
 
     if ((await fetch(new URL('clangd/clangd.wasm', url), { method: 'HEAD' })).ok) {
-      await setCode(cand, '#include <limits>\nint main() { std::numeric_li');
-      await cand.waitForFunction(() => !document.querySelector('#lsp-status').textContent, { timeout: 120000 });
+      await setCodeAnalyzed(cand, '#include <limits>\nint main() { std::numeric_li', 120000);
       await cand.keyboard.down('Control');
       await cand.keyboard.press('Space');
       await cand.keyboard.up('Control');
@@ -258,10 +269,10 @@ try {
       );
       await cand.keyboard.press('Escape');
       step('cpp completion (clangd)');
-      await setCode(cand, 'int main() { undeclared_fn(); }');
+      await setCodeAnalyzed(cand, 'int main() { undeclared_fn(); }');
       await cand.waitForSelector('.squiggly-error', { timeout: 30000 });
       step('cpp diagnostics (clangd)');
-      await setCode(cand, 'int main() { fpri');
+      await setCodeAnalyzed(cand, 'int main() { fpri');
       await cand.keyboard.down('Control');
       await cand.keyboard.press('Space');
       await cand.keyboard.up('Control');
@@ -272,10 +283,8 @@ try {
       await cand.keyboard.press('Enter');
       await iv.waitForFunction(() => editorText().includes('#include <cstdio>') || editorText().includes('#include <stdio.h>'));
       step('cpp header insertion (clangd)');
-      await setCode(cand, '#include <vector>\nint main() { std::vector<int> v{1, 2, 3}; }');
-      const hints = () => cand.evaluate(() => editorText().includes('[0]='));
-      await new Promise((r) => setTimeout(r, 3000));
-      if (await hints()) throw new Error('inlay hints shown by default');
+      await setCodeAnalyzed(cand, '#include <vector>\nint main() { std::vector<int> v{1, 2, 3}; }');
+      if (await cand.evaluate(() => editorText().includes('[0]='))) throw new Error('inlay hints shown by default');
       await toggleSetting(cand, 'inlay-hints');
       await cand.waitForFunction(() => editorText().includes('[0]='), { timeout: 30000 });
       await toggleSetting(cand, 'inlay-hints');
