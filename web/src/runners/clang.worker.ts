@@ -34,12 +34,12 @@ const MAX_PCHS = 3; // ~10-15 MB each
 const pchs = new Map<string, Uint8Array>();
 // key -> reason; not retried (e.g. a device where it runs out of memory) until includes or flags change
 const pchFailed = new Map<string, string>();
-async function buildPch(key: string, preamble: string, args: string[]) {
+async function buildPch(key: string, header: string, args: string[]) {
   let stderr = '';
   try {
     const out = await commands['clang++'](
       [...args, '-Xclang', '-fno-pch-timestamp', '-x', 'c++-header', 'pre.hpp', '-o', 'pre.pch'],
-      { 'pre.hpp': preamble },
+      { 'pre.hpp': header },
       { stdout: null, stderr: (b) => b && (stderr += decoder.decode(b)) },
     );
     pchs.set(key, out!['pre.pch'] as Uint8Array);
@@ -58,18 +58,20 @@ onmessage = async ({ data }) => {
   const name = lang === 'c' ? 'clang' : 'clang++';
   const source = `main.${lang}`;
   const language = [...HIDDEN_FLAGS[lang].filter((f) => !f.startsWith('-Wl,')), ...flags];
-  const preamble = lang === 'cpp' ? PREAMBLE.exec(src)![0] : ''; // C compiles fast enough without
-  const key = JSON.stringify([language, preamble]);
+  // C compiles fast enough without; keyed on the includes alone, so comments and spacing around them don't rebuild it
+  const preamble = lang === 'cpp' ? PREAMBLE.exec(src)![0] : '';
+  const header = [...preamble.matchAll(/^[ \t]*#[ \t]*include[ \t]*([<"][^>"\n]+[>"])/gm)].map((m) => `#include ${m[1]}\n`).join('');
+  const key = JSON.stringify([language, header]);
   const inputs: Record<string, string | Uint8Array> = { [source]: src, [`runtime.${lang}`]: RUNTIME };
   post(echo([name, ...flags, source]));
   // colors aren't on by default since this isn't a terminal; the output pane renders ANSI
   const args = ['-fcolor-diagnostics', '-fansi-escape-codes', ...HIDDEN_FLAGS[lang], ...flags];
   const compileStart = performance.now();
   const cached = pchs.get(key);
-  const wanted = /#[ \t]*include/.test(preamble) && !pchFailed.has(key);
-  const pch = cached ?? (wanted ? await buildPch(key, preamble, language) : undefined);
+  const wanted = !!header && !pchFailed.has(key);
+  const pch = cached ?? (wanted ? await buildPch(key, header, language) : undefined);
   const pchArgs = pch ? ['-include-pch', 'pre.pch'] : [];
-  const pchFiles: Record<string, string | Uint8Array> = pch ? { 'pre.hpp': preamble, 'pre.pch': pch } : {};
+  const pchFiles: Record<string, string | Uint8Array> = pch ? { 'pre.hpp': header, 'pre.pch': pch } : {};
   const pchNote = pch && (cached ? 'cached' : 'built');
   try {
     const out = await commands[name]([...args, ...pchArgs, ...Object.keys(inputs), '-o', 'a.out'], { ...inputs, ...pchFiles }, {

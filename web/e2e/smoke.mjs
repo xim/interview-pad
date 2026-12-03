@@ -284,6 +284,9 @@ try {
       console.log('- clangd not built, skipping its checks');
     }
     await runCase(cand, iv, 'cpp', `${CPP}int main() { std::vector<int> v(3); return v[1000]; }`, 'vector[] index out of bounds');
+    // comments (even commented-out includes) and spacing among the includes keep the same precompiled header
+    const spaced = CPP.replace('#include <stdexcept>\n', '\n// #include <map>\n#  include<stdexcept>  // runtime_error\n');
+    await runCase(cand, iv, 'cpp', `${spaced}\nint main() { std::puts("same"); }`, 's, precompiled headers');
 
     await cand.click('#flags', { count: 3 });
     await cand.keyboard.type('-std=c++26 -Wall -Werror');
