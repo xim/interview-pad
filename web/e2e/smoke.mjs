@@ -12,6 +12,7 @@ async function startServer() {
     cwd: new URL('../../server', import.meta.url),
     env: { ...process.env, INTERVIEWER_PASSWORD: password },
     stdio: ['ignore', 'ignore', 'pipe'],
+    detached: true, // own process group, so the restart step can kill uvicorn and not just uv
   });
   server.stderr.on('data', (d) => /Traceback|ERROR/.test(d) && process.stderr.write(`[server] ${d}`));
   await new Promise((resolve, reject) => {
@@ -375,7 +376,7 @@ try {
 
   if (server) {
     const stopped = new Promise((resolve) => server.once('exit', resolve));
-    server.kill();
+    process.kill(-server.pid, 'SIGKILL'); // a graceful stop would wait for open long polls
     await stopped;
     await iv.waitForSelector('#offline:not([hidden])');
     step('disconnect banner shown');
