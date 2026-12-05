@@ -203,7 +203,7 @@ try {
   await runCase(iv, cand, 'ts', '(async () => { await new Promise((r) => setTimeout(r, 20)); console.log("after a timer"); process.exit(4); })(); console.table([{ a: 1 }]);', '(index) │ a\n0       │ 1\nafter a timer');
   await iv.waitForFunction(() => document.querySelector('#run-status').textContent.startsWith('Exit 4'));
   // code the interviewer runs gets their cookie, but must not be able to act as them
-  await runCase(iv, cand, 'ts', 'const r = await fetch(location.origin + "/api/pending"); const d = await fetch(location.origin + "/api/demo", { method: "POST" }); console.log("api status", r.status, d.status, typeof (self as any).cookieStore, typeof (self as any).document)', 'api status 403 403 undefined undefined');
+  await runCase(iv, cand, 'ts', 'const r = await fetch(location.origin + "/api/pending"); const d = await fetch(location.origin + "/api/login", { method: "POST", body: "{}" }); console.log("api status", r.status, d.status, typeof (self as any).cookieStore, typeof (self as any).document)', 'api status 403 403 undefined undefined');
 
   await setCode(cand, 'while (true) {}');
   await cand.click('#run');
@@ -356,6 +356,8 @@ try {
   await demo.waitForSelector('#pad:not([hidden])');
   await demo.waitForFunction(() => [...document.querySelectorAll('.participant')].map((p) => p.textContent).join() === 'Demo (you)');
   step('demo mode: a private pad');
+  await runCase(demo, demo, 'python', null, 'Hello from Python'); // the seeded template, run with no server room
+  step('demo runs code');
   await Promise.all([demo.waitForNavigation(), demo.click('#leave')]);
   await demo.waitForSelector('#front:not([hidden])');
   if (await demo.$eval('#landing-error', (e) => e.textContent)) throw new Error('leaving the demo showed a session-lost notice');

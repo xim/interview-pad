@@ -3,6 +3,7 @@ import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import { MonacoBinding } from 'y-monaco';
 import { WebsocketProvider } from 'y-websocket';
+import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { $, api, guardUnload, route, type Me } from './main';
 import { setupRun, splitArgs } from './run';
@@ -40,8 +41,10 @@ export function startPad(me: Me) {
   const doc = new Y.Doc();
   const url = new URL('ws', location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  const provider = new WebsocketProvider(url.href, me.room, doc);
-  const { awareness } = provider;
+  // a demo is never synced: the server only seeds it
+  if (me.doc) Y.applyUpdate(doc, Uint8Array.from(atob(me.doc), (c) => c.charCodeAt(0)));
+  const provider = me.doc ? null : new WebsocketProvider(url.href, me.room, doc);
+  const awareness = provider?.awareness ?? new Awareness(doc);
   awareness.setLocalStateField('user', { name: me.name, role: me.role } satisfies User);
 
   const editor = monaco.editor.create($('editor'), {
@@ -160,23 +163,25 @@ export function startPad(me: Me) {
   awareness.on('change', renderPeers);
   renderPeers();
 
-  // y-websocket retries silently forever; make a lost connection impossible to miss
-  const showOffline = () => ($('offline').hidden = false);
-  let offlineTimer = setTimeout(showOffline, 1500);
-  provider.on('status', ({ status }) => {
-    clearTimeout(offlineTimer);
-    if (status === 'connected') $('offline').hidden = true;
-    else offlineTimer = setTimeout(showOffline, 1500);
-  });
-  provider.on('connection-close', async (event) => {
-    if (!event) return; // we closed it ourselves (destroy() below re-enters here)
-    // the room is gone with its sessions, so the server can't tell us any more
-    const now = event.code === ROOM_CLOSED ? { ...me, status: 'ended' as const } : await api<Me>('me').catch(() => me);
-    if (now.status === 'admitted') return;
-    provider.destroy();
-    guardUnload(false);
-    route(now);
-  });
+  if (provider) {
+    // y-websocket retries silently forever; make a lost connection impossible to miss
+    const showOffline = () => ($('offline').hidden = false);
+    let offlineTimer = setTimeout(showOffline, 1500);
+    provider.on('status', ({ status }) => {
+      clearTimeout(offlineTimer);
+      if (status === 'connected') $('offline').hidden = true;
+      else offlineTimer = setTimeout(showOffline, 1500);
+    });
+    provider.on('connection-close', async (event) => {
+      if (!event) return; // we closed it ourselves (destroy() below re-enters here)
+      // the room is gone with its sessions, so the server can't tell us any more
+      const now = event.code === ROOM_CLOSED ? { ...me, status: 'ended' as const } : await api<Me>('me').catch(() => me);
+      if (now.status === 'admitted') return;
+      provider.destroy();
+      guardUnload(false);
+      route(now);
+    });
+  }
 
   const endButton = $<HTMLButtonElement>('end');
   endButton.hidden = me.role !== 'interviewer';
@@ -188,9 +193,11 @@ export function startPad(me: Me) {
   $('leave').onclick = async () => {
     const deletes = 'Leave and delete this room? Its code, input and output are deleted, and everyone is disconnected.';
     if (me.role === 'interviewer' && !confirm(deletes)) return;
-    provider.destroy(); // so the closing socket isn't taken for a lost session
     guardUnload(false);
-    await api('logout', {}).catch(() => {});
+    if (provider) {
+      provider.destroy(); // so the closing socket isn't taken for a lost session
+      await api('logout', {}).catch(() => {});
+    }
     location.href = './';
   };
 }

@@ -1,3 +1,4 @@
+import base64
 import gzip
 import time
 
@@ -15,7 +16,6 @@ from pycrdt import (
     YSyncMessageType,
     create_awareness_message,
     create_sync_message,
-    create_update_message,
     handle_sync_message,
     read_message,
 )
@@ -155,11 +155,6 @@ def test_join_unknown_room(app, room):
     assert r.status_code == 404 and "expired" in r.text
 
 
-def test_join_demo_room(app):
-    room = TestClient(app).post("/api/demo").json()["room"]
-    assert TestClient(app).post("/api/join", json={"name": "Ada", "room": room}).status_code == 404
-
-
 def test_rooms_are_separate(app, interviewer):
     other = TestClient(app)
     other.headers[TOKEN_HEADER] = other.post("/api/login", json={"password": "pw"}).cookies[TOKEN_COOKIE]
@@ -273,14 +268,6 @@ def test_candidate_leaving_keeps_room(app, interviewer):
     join(app, interviewer.room, "Bo")
 
 
-def set_lang(w, lang: str) -> None:
-    doc = sync_doc(w)
-    updates = []
-    doc.observe(lambda event: updates.append(event.update))
-    doc.get("state", type=Map)["lang"] = lang
-    w.send_bytes(create_update_message(updates[0]))
-
-
 def test_idle_room_is_dropped():
     app = create_app(password="pw", secure_cookies=False, idle_clear=0.2)
     with TestClient(app) as iv:
@@ -336,22 +323,20 @@ def test_ws_sync_seeded_doc(app):
         assert doc.get("state", type=Map)["lang"] == "cpp"
 
 
-def test_demo_gets_a_private_room(app, interviewer):
-    with TestClient(app) as d:
-        r = d.post("/api/demo").json()
-        assert r.items() >= {"name": "Demo", "role": "demo", "status": "admitted"}.items()
-        assert r["room"] != interviewer.room
-        assert d.get("/api/pending").status_code == 403
-        assert interviewer.get("/api/pending").json() == []  # not a join request
-        with d.websocket_connect(ws(r["room"])) as w:
-            set_lang(w, "python")
-        with interviewer.websocket_connect(ws(interviewer.room)) as w:
-            assert sync_doc(w).get("state", type=Map)["lang"] == "cpp"  # the interview room is untouched
+def test_demo_is_seeded_doc_without_session(app):
+    c = TestClient(app)
+    r = c.get("/api/demo")
+    assert r.json().items() >= {"name": "Demo", "role": "demo", "status": "admitted", "room": ""}.items()
+    assert not r.cookies
+    doc = Doc()
+    doc.apply_update(base64.b64decode(r.json()["doc"]))
+    assert str(doc.get("code:python", type=Text)) == TEMPLATES["python"]
+    assert doc.get("state", type=Map)["lang"] == "cpp"
 
 
 def test_logout(app):
     c = TestClient(app)
-    token = c.post("/api/demo").cookies[TOKEN_COOKIE]
+    token = c.post("/api/login", json={"password": "pw"}).cookies[TOKEN_COOKIE]
     assert c.get("/api/me").status_code == 200
     assert c.post("/api/logout").status_code == 403  # the cookie alone isn't enough
     assert c.post("/api/logout", headers={TOKEN_HEADER: token}).status_code == 200
@@ -369,21 +354,10 @@ def test_cookie_without_token_cannot_act(app, interviewer):
     assert bare.post("/api/end").status_code == 403
     assert bare.post("/api/logout").status_code == 403
     # nor replace the session (Set-Cookie would overwrite the interviewer's)
-    assert bare.post("/api/demo").status_code == 403
     assert bare.post("/api/login", json={"password": "pw"}).status_code == 403
     assert bare.post("/api/join", json={"name": "x", "room": interviewer.room}).status_code == 403
     # with the token, the page may still start a new session
-    assert interviewer.post("/api/demo").status_code == 200
-
-
-def test_demo_rooms_are_capped(app):
-    from app import MAX_DEMOS
-
-    first = TestClient(app)
-    first.post("/api/demo")
-    for _ in range(MAX_DEMOS):
-        TestClient(app).post("/api/demo")
-    assert first.get("/api/me").status_code == 401  # evicted
+    assert interviewer.post("/api/login", json={"password": "pw"}).status_code == 200
 
 
 def receive_awareness(ws, into: Awareness) -> None:

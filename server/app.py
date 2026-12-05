@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import contextlib
 import logging
 import mimetypes
@@ -41,7 +42,6 @@ TOKEN_COOKIE = "token"
 TOKEN_HEADER = "x-pad-token"
 MAX_NAME = 40
 MAX_PENDING = 10  # per room: anyone with its link can ask to join
-MAX_DEMOS = 20  # solo sandboxes, each with its own room; the oldest is evicted
 IDLE_CLEAR_S = 900  # a room and its sessions are dropped after this long with nobody connected
 LONG_POLL_S = 25  # under common proxy timeouts (Google Cloud's load balancer: 30 s; nginx, Apache, AWS: 60 s)
 STATIC_DIR = os.environ.get("STATIC_DIR", Path(__file__).parent.parent / "web" / "dist")
@@ -180,7 +180,7 @@ class Room:
 @dataclass
 class Session:
     name: str
-    role: str  # "interviewer" | "candidate" | "demo"
+    role: str  # "interviewer" | "candidate"
     status: str  # "pending" | "admitted" | "denied" | "ended"
     room: str
     id: str = field(default_factory=lambda: secrets.token_urlsafe(8))
@@ -203,16 +203,15 @@ def create_app(
 
     sessions: dict[str, Session] = {}
     sockets: dict[str, set[WebSocket]] = {}  # session token -> open sync websockets
-    def new_room() -> Room:
+    def new_doc() -> Doc:
         doc = Doc()
         for lang, code in TEMPLATES.items():
             doc[f"code:{lang}"] = Text(code)
         doc["state"] = Map({"lang": "cpp"})
         doc["output"] = Text()
-        return Room(doc)
+        return doc
 
-    rooms: dict[str, Room] = {}  # room id -> room, demos included
-    demos: dict[str, None] = {}  # demo room ids, oldest first
+    rooms: dict[str, Room] = {}  # room id -> room
     pending_changed = asyncio.Event()
 
     def notify_pending() -> None:
@@ -222,7 +221,7 @@ def create_app(
 
     def open_room() -> str:
         rid = secrets.token_urlsafe(16)
-        rooms[rid] = new_room()
+        rooms[rid] = Room(new_doc())
         drop_when_idle(rid)
         return rid
 
@@ -230,7 +229,6 @@ def create_app(
         rooms[rid].idle_timer = asyncio.get_running_loop().call_later(idle_clear, drop_room, rid)
 
     def drop_room(rid: str) -> Room | None:
-        demos.pop(rid, None)
         for token in [t for t, s in sessions.items() if s.room == rid]:
             del sessions[token]
         notify_pending()
@@ -311,7 +309,7 @@ def create_app(
         body = await json_body(request)
         name = parse_name(body)
         rid = body.get("room")
-        if not isinstance(rid, str) or rid not in rooms or rid in demos:
+        if not isinstance(rid, str) or rid not in rooms:
             raise HTTPException(404, "This interview link has expired or is invalid.")
         if sum(s.room == rid and s.status == "pending" for s in sessions.values()) >= MAX_PENDING:
             raise HTTPException(429, "Too many people are waiting to join. Try again later.")
@@ -326,7 +324,7 @@ def create_app(
             raise HTTPException(403)
         if s := sessions.pop(token, None):
             notify_pending()
-            # an interviewer or demo leaving takes the room, and everyone in it, along
+            # an interviewer leaving takes the room, and everyone in it, along
             r = drop_room(s.room) if s.role != "candidate" else None
             for websocket in list(r.clients if r else sockets.get(token, ())):
                 await websocket.close(ROOM_CLOSED if r else 1000)
@@ -336,12 +334,9 @@ def create_app(
         return response
 
     async def demo(request: Request) -> Response:
-        check_replace(request)
-        rid = open_room()
-        demos[rid] = None
-        if len(demos) > MAX_DEMOS:
-            drop_room(next(iter(demos)))
-        return start_session(Session("Demo", "demo", "admitted", rid))
+        """A solo pad runs in the browser alone: no session or room, just the seeded doc (base64 Yjs update)."""
+        doc = base64.b64encode(new_doc().get_update()).decode()
+        return JSONResponse({**me_json(Session("Demo", "demo", "admitted", "")), "doc": doc})
 
     async def me(request: Request) -> Response:
         s = current(request)
@@ -391,7 +386,7 @@ def create_app(
             Route("/api/pending", pending),
             Route("/api/admit/{id}", admit, methods=["POST"]),
             Route("/api/end", end, methods=["POST"]),
-            Route("/api/demo", demo, methods=["POST"]),
+            Route("/api/demo", demo),
             Route("/api/logout", logout, methods=["POST"]),
             WebSocketRoute("/ws/{room}", ws),
             Mount("/", Static(directory=static_dir, html=True, check_dir=False)),
