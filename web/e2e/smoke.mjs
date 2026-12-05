@@ -202,6 +202,11 @@ try {
   await runCase(iv, cand, 'ts', null, 'fresh\nfiled'); // a second run starts fresh
   await runCase(iv, cand, 'ts', '(async () => { await new Promise((r) => setTimeout(r, 20)); console.log("after a timer"); process.exit(4); })(); console.table([{ a: 1 }]);', '(index) │ a\n0       │ 1\nafter a timer');
   await iv.waitForFunction(() => document.querySelector('#run-status').textContent.startsWith('Exit 4'));
+  await runCase(iv, cand, 'ts', '(async () => { throw new Error("rejected"); })(); setTimeout(() => console.log("unreached"), 50);', 'Uncaught (in promise) Error: rejected');
+  await iv.waitForFunction(() => document.querySelector('#run-status').textContent.startsWith('Exit 1'));
+  await new Promise((r) => setTimeout(r, 200));
+  if ((await iv.$eval('#output', (e) => e.textContent)).includes('unreached')) throw new Error('ran on after an unhandled rejection');
+  step('unhandled rejection ends the run');
   // code the interviewer runs gets their cookie, but must not be able to act as them
   await runCase(iv, cand, 'ts', 'const r = await fetch(location.origin + "/api/pending"); const d = await fetch(location.origin + "/api/login", { method: "POST", body: "{}" }); console.log("api status", r.status, d.status, typeof (self as any).cookieStore, typeof (self as any).document)', 'api status 403 403 undefined undefined');
 

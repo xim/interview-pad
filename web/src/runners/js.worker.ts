@@ -77,7 +77,13 @@ function uncaught(e: unknown) {
   postMessage({ type: 'exit', code: 1 });
 }
 
-addEventListener('unhandledrejection', (e) => e.reason instanceof Exit || post(`Uncaught (in promise) ${format(e.reason)}\n`));
+// as in Node: an unhandled rejection ends the program with code 1
+addEventListener('unhandledrejection', (e) => {
+  e.preventDefault(); // reported here; otherwise the browser reports it too
+  if (e.reason instanceof Exit) return;
+  post(`Uncaught (in promise) ${format(e.reason)}\n`);
+  postMessage({ type: 'exit', code: 1 });
+});
 
 type Message = { code: string; args: string[]; stdin: string };
 
