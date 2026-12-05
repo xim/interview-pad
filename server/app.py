@@ -35,8 +35,9 @@ from starlette.websockets import WebSocket
 log = logging.getLogger("uvicorn.error")
 
 COOKIE = "session"
-# Code run by a participant's browser (in a worker) sends their cookie too, but can't read this token, which the page
-# keeps in localStorage: required for acting on someone's behalf (admit, end, logout, listing join requests).
+# Code run by a participant's browser (in a worker) sends their cookies too, but can't read this token's cookie (workers
+# have no document.cookie): its header is required for acting on someone's behalf (admit, end, logout, list requests).
+TOKEN_COOKIE = "token"
 TOKEN_HEADER = "x-pad-token"
 MAX_NAME = 40
 MAX_PENDING = 10  # per room: anyone with its link can ask to join
@@ -282,8 +283,9 @@ def create_app(
     def start_session(s: Session) -> Response:
         token = secrets.token_urlsafe(32)
         sessions[token] = s
-        response = JSONResponse({**me_json(s), "token": s.csrf})
+        response = JSONResponse(me_json(s))
         response.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=secure_cookies)
+        response.set_cookie(TOKEN_COOKIE, s.csrf, samesite="strict", secure=secure_cookies)
         return response
 
     def me_json(s: Session) -> dict:
@@ -330,6 +332,7 @@ def create_app(
                 await websocket.close(ROOM_CLOSED if r else 1000)
         response = JSONResponse({})
         response.delete_cookie(COOKIE, httponly=True, samesite="strict", secure=secure_cookies)
+        response.delete_cookie(TOKEN_COOKIE, samesite="strict", secure=secure_cookies)
         return response
 
     async def demo(request: Request) -> Response:

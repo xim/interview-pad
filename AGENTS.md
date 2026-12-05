@@ -20,5 +20,5 @@ See [README.md](README.md) for building, running and testing.
 ## Don't break
 
 - User code runs only in Web Workers, never on the page's main thread (the API token relies on workers not seeing
-  `localStorage`), and never on the server.
+  cookies), and never on the server.
 - URLs stay relative, so the app works under any reverse-proxy prefix.

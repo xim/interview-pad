@@ -14,33 +14,19 @@ let hasSession = false;
 // Rooms live at ./<id>, the front page at ./
 const roomInPath = () => /^[A-Za-z0-9_-]{22}$/.exec(location.pathname.split('/').pop()!)?.[0] ?? '';
 
-// Sent besides the cookie: code we run (always in workers) can't read localStorage, so it can't act as the user.
-const TOKEN = 'token';
-let token = '';
-try {
-  token = localStorage.getItem(TOKEN) ?? '';
-} catch {}
-function setToken(value: string) {
-  token = value;
-  try {
-    localStorage.setItem(TOKEN, value);
-  } catch {}
-}
+// Sent besides the session cookie: code we run (always in workers) has no document.cookie, so it can't act as the user.
+const token = () => /(?:^|; )token=([^;]*)/.exec(document.cookie)?.[1] ?? '';
 
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   const r = await fetch(`api/${path}`, {
-    headers: { 'X-Pad-Token': token, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+    headers: { 'X-Pad-Token': token(), ...(body !== undefined && { 'Content-Type': 'application/json' }) },
     ...(body !== undefined && { method: 'POST', body: JSON.stringify(body) }),
   });
   // sessions live in server memory, so a restart (or cleared cookie) silently invalidates ours
   if (hasSession && (r.status === 401 || r.status === 403)) sessionLost();
   if (!r.ok) throw new ApiError(r.status, await r.text());
-  const data = await r.json();
-  if (data.token) setToken(data.token);
-  return data;
+  return r.json();
 }
-
-export const forgetToken = () => setToken('');
 
 const NOTICE = 'notice';
 
@@ -49,7 +35,6 @@ export const guardUnload = (on: boolean) => (window.onbeforeunload = on ? (e) =>
 
 function sessionLost() {
   guardUnload(false);
-  forgetToken();
   try {
     sessionStorage.setItem(NOTICE, 'Your session ended (the room was closed, or the server restarted).');
   } catch {}
@@ -158,7 +143,6 @@ onSubmit('login-form', (d) => api<Me>('login', { name: d.get('name'), password: 
 $('demo').onclick = async () => route(await api<Me>('demo', {}));
 $('front-page').onclick = async () => {
   await api('logout', {}).catch(() => {});
-  forgetToken();
   location.href = './';
 };
 

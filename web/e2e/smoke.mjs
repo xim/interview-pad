@@ -203,7 +203,7 @@ try {
   await runCase(iv, cand, 'ts', '(async () => { await new Promise((r) => setTimeout(r, 20)); console.log("after a timer"); process.exit(4); })(); console.table([{ a: 1 }]);', '(index) │ a\n0       │ 1\nafter a timer');
   await iv.waitForFunction(() => document.querySelector('#run-status').textContent.startsWith('Exit 4'));
   // code the interviewer runs gets their cookie, but must not be able to act as them
-  await runCase(iv, cand, 'ts', 'const r = await fetch(location.origin + "/api/pending"); console.log("api status", r.status)', 'api status 403');
+  await runCase(iv, cand, 'ts', 'const r = await fetch(location.origin + "/api/pending"); const d = await fetch(location.origin + "/api/demo", { method: "POST" }); console.log("api status", r.status, d.status, typeof (self as any).cookieStore, typeof (self as any).document)', 'api status 403 403 undefined undefined');
 
   await setCode(cand, 'while (true) {}');
   await cand.click('#run');

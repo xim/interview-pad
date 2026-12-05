@@ -21,7 +21,7 @@ from pycrdt import (
 )
 from starlette.websockets import WebSocketDisconnect
 
-from app import ROOM_CLOSED, ROOM_ID, TEMPLATES, TOKEN_HEADER, create_app
+from app import ROOM_CLOSED, ROOM_ID, TEMPLATES, TOKEN_COOKIE, TOKEN_HEADER, create_app
 
 
 @pytest.fixture
@@ -34,7 +34,7 @@ def interviewer(app):
     c = TestClient(app)
     r = c.post("/api/login", json={"password": "pw"})
     assert r.status_code == 200
-    c.headers[TOKEN_HEADER] = r.json()["token"]
+    c.headers[TOKEN_HEADER] = r.cookies[TOKEN_COOKIE]
     c.room = r.json()["room"]
     return c
 
@@ -47,7 +47,7 @@ def join(app, room: str, name: str = "Ada", admit_by: TestClient | None = None) 
     c = TestClient(app)
     r = c.post("/api/join", json={"name": name, "room": room})
     assert r.status_code == 200
-    c.headers[TOKEN_HEADER] = r.json()["token"]
+    c.headers[TOKEN_HEADER] = r.cookies[TOKEN_COOKIE]
     if admit_by:
         pid = next(p["id"] for p in admit_by.get("/api/pending").json() if p["name"] == name)
         admit_by.post(f"/api/admit/{pid}", json={"admit": True})
@@ -162,7 +162,7 @@ def test_join_demo_room(app):
 
 def test_rooms_are_separate(app, interviewer):
     other = TestClient(app)
-    other.headers[TOKEN_HEADER] = other.post("/api/login", json={"password": "pw"}).json()["token"]
+    other.headers[TOKEN_HEADER] = other.post("/api/login", json={"password": "pw"}).cookies[TOKEN_COOKIE]
     assert other.get("/api/me").json()["room"] != interviewer.room
     cand = join(app, interviewer.room)
     assert other.get("/api/pending").json() == []
@@ -183,8 +183,9 @@ async def test_pending_long_poll():
     app = create_app(password="pw", secure_cookies=False, long_poll=5)
     client = lambda: httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test")
     async with client() as iv, client() as cand:
-        login = (await iv.post("/api/login", json={"password": "pw"})).json()
-        iv.headers[TOKEN_HEADER] = login["token"]
+        r = await iv.post("/api/login", json={"password": "pw"})
+        login = r.json()
+        iv.headers[TOKEN_HEADER] = r.cookies[TOKEN_COOKIE]
 
         async def join_later():
             await anyio.sleep(0.3)
@@ -202,7 +203,7 @@ async def test_pending_long_poll():
 def test_pending_long_poll_times_out():
     app = create_app(password="pw", secure_cookies=False, long_poll=0.3)
     iv = TestClient(app)
-    iv.headers[TOKEN_HEADER] = iv.post("/api/login", json={"password": "pw"}).json()["token"]
+    iv.headers[TOKEN_HEADER] = iv.post("/api/login", json={"password": "pw"}).cookies[TOKEN_COOKIE]
     start = time.monotonic()
     assert iv.get("/api/pending", params={"known": ""}).json() == []
     assert time.monotonic() - start >= 0.3
@@ -350,7 +351,7 @@ def test_demo_gets_a_private_room(app, interviewer):
 
 def test_logout(app):
     c = TestClient(app)
-    token = c.post("/api/demo").json()["token"]
+    token = c.post("/api/demo").cookies[TOKEN_COOKIE]
     assert c.get("/api/me").status_code == 200
     assert c.post("/api/logout").status_code == 403  # the cookie alone isn't enough
     assert c.post("/api/logout", headers={TOKEN_HEADER: token}).status_code == 200
