@@ -266,6 +266,10 @@ def create_app(
             raise HTTPException(403)
         return s
 
+    def check_replace(request: Request) -> None:
+        if (s := current(request)) and not has_token(request, s):
+            raise HTTPException(403)
+
     async def json_body(request: Request) -> dict:
         try:
             body = await request.json()
@@ -293,6 +297,7 @@ def create_app(
         return name
 
     async def login(request: Request) -> Response:
+        check_replace(request)
         body = await json_body(request)
         given = body.get("password")
         if not isinstance(given, str) or not secrets.compare_digest(given.encode(), password.encode()):
@@ -300,6 +305,7 @@ def create_app(
         return start_session(Session(parse_name(body, "Interviewer"), "interviewer", "admitted", open_room()))
 
     async def join(request: Request) -> Response:
+        check_replace(request)
         body = await json_body(request)
         name = parse_name(body)
         rid = body.get("room")
@@ -327,6 +333,7 @@ def create_app(
         return response
 
     async def demo(request: Request) -> Response:
+        check_replace(request)
         rid = open_room()
         demos[rid] = None
         if len(demos) > MAX_DEMOS:

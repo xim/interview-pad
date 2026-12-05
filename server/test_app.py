@@ -367,6 +367,12 @@ def test_cookie_without_token_cannot_act(app, interviewer):
     assert bare.post(f"/api/admit/{pid}", json={"admit": True}).status_code == 403
     assert bare.post("/api/end").status_code == 403
     assert bare.post("/api/logout").status_code == 403
+    # nor replace the session (Set-Cookie would overwrite the interviewer's)
+    assert bare.post("/api/demo").status_code == 403
+    assert bare.post("/api/login", json={"password": "pw"}).status_code == 403
+    assert bare.post("/api/join", json={"name": "x", "room": interviewer.room}).status_code == 403
+    # with the token, the page may still start a new session
+    assert interviewer.post("/api/demo").status_code == 200
 
 
 def test_demo_rooms_are_capped(app):
