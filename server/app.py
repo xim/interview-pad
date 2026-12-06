@@ -11,7 +11,6 @@ import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import anyio
 from pycrdt import (
     Awareness,
     Doc,
@@ -25,6 +24,7 @@ from pycrdt import (
     read_message,
 )
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
@@ -113,7 +113,7 @@ class Static(StaticFiles):
         for encoding, suffix in self.ENCODINGS:
             if encoding not in accepted:
                 continue
-            full_path, stat_result = await anyio.to_thread.run_sync(self.lookup_path, path + suffix)
+            full_path, stat_result = await run_in_threadpool(self.lookup_path, path + suffix)
             if stat_result and stat.S_ISREG(stat_result.st_mode):
                 response = self.file_response(full_path, stat_result, scope)
                 media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
