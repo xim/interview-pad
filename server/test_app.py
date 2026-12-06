@@ -381,6 +381,7 @@ def test_awareness_relayed_and_dropped_on_disconnect(app, interviewer):
                 assert seen.states[mine.client_id] == {"user": {"name": "A"}}
             receive_awareness(wb, seen)  # A's socket closed: the server announces A left
             assert mine.client_id not in seen.states
+            assert not any(mine.client_id in r.awareness.meta for r in live(Room))
 
 
 def live(cls) -> list:

@@ -178,6 +178,8 @@ class Room:
             self.awareness.remove_awareness_states(ids, None)
             if ids:
                 self.broadcast(create_awareness_message(self.awareness.encode_awareness_update(ids)))
+            for id in ids:  # kept to order late updates, but the socket that sent them is gone
+                self.awareness.meta.pop(id, None)
 
 
 @dataclass
