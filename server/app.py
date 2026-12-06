@@ -229,6 +229,8 @@ def create_app(
         return rid
 
     def drop_when_idle(rid: str) -> None:
+        if timer := rooms[rid].idle_timer:
+            timer.cancel()
         rooms[rid].idle_timer = asyncio.get_running_loop().call_later(idle_clear, drop_room, rid)
 
     def drop_room(rid: str) -> Room | None:
@@ -249,13 +251,15 @@ def create_app(
             return
         token = websocket.cookies[COOKIE]
         sockets.setdefault(token, set()).add(websocket)
-        await websocket.accept()
-        if r.idle_timer:
-            r.idle_timer.cancel()
         try:
+            await websocket.accept()
+            if r.idle_timer:
+                r.idle_timer.cancel()
             await r.serve(websocket)
         finally:
             sockets[token].discard(websocket)
+            if not sockets[token]:
+                del sockets[token]
             if not r.clients and rid in rooms:
                 drop_when_idle(rid)
 
