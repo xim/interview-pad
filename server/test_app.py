@@ -1,4 +1,5 @@
 import base64
+import gc
 import gzip
 import time
 
@@ -21,7 +22,7 @@ from pycrdt import (
 )
 from starlette.websockets import WebSocketDisconnect
 
-from app import ROOM_CLOSED, ROOM_ID, TEMPLATES, TOKEN_COOKIE, TOKEN_HEADER, create_app
+from app import ROOM_CLOSED, ROOM_ID, TEMPLATES, Room, TOKEN_COOKIE, TOKEN_HEADER, create_app
 
 
 @pytest.fixture
@@ -380,3 +381,14 @@ def test_awareness_relayed_and_dropped_on_disconnect(app, interviewer):
                 assert seen.states[mine.client_id] == {"user": {"name": "A"}}
             receive_awareness(wb, seen)  # A's socket closed: the server announces A left
             assert mine.client_id not in seen.states
+
+
+def live(cls) -> list:
+    gc.collect()
+    return [o for o in gc.get_objects() if isinstance(o, cls)]
+
+
+def test_dropped_room_is_freed(app, interviewer):
+    rooms = len(live(Room))
+    interviewer.post("/api/logout")
+    assert len(live(Room)) == rooms - 1

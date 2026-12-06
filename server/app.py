@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import stat
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -135,7 +136,9 @@ class Room:
         self.awareness.set_local_state(None)  # the server isn't a participant
         self.clients: dict[WebSocket, tuple[asyncio.Queue, set[int]]] = {}  # socket -> (send queue, awareness ids)
         self.idle_timer: asyncio.TimerHandle | None = None
-        doc.observe(lambda event: self.broadcast(create_update_message(event.update)))
+        # the doc holds its observers on the Rust side, out of the cycle collector's sight: a strong ref leaks the room
+        room = weakref.ref(self)
+        doc.observe(lambda event: room().broadcast(create_update_message(event.update)))
         self.awareness.observe(self._track)
 
     def _track(self, topic: str, event) -> None:
