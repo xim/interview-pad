@@ -105,6 +105,12 @@ try {
   if (!/\/[A-Za-z0-9_-]{22}$/.test(room)) throw new Error(`no room in ${room}`);
   step('interviewer logged in, in a room');
 
+  await iv.evaluate(() => (navigator.clipboard.writeText = async (t) => void (window.copied = t)));
+  await iv.waitForSelector('#invite:not([hidden])');
+  await iv.click('#invite');
+  if ((await iv.evaluate(() => window.copied)) !== room) throw new Error('invite link is not the room URL');
+  step('invite link copied');
+
   // Firefox on Android's UA: Monaco treated it as Windows (\r\n line endings), which desynced the editors
   const cand = await open('candidate', 'Mozilla/5.0 (Android 14; Mobile; rv:144.0) Gecko/144.0 Firefox/144.0', room);
   await cand.type('#join-form input', 'Ada');

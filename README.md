@@ -41,6 +41,9 @@ podman run --rm --read-only --cap-drop=all --security-opt=no-new-privileges \
 
 - `-p` sets the host port; `-e PORT=9000` changes the internal one.
 - Without `INTERVIEWER_PASSWORD`, a random password is generated and logged.
+- "Copy invite link" copies the room URL. With `-e INVITE_URL=https://short.link/pad` it copies
+  `https://short.link/pad#<room>` instead, for a short link that redirects to the app (browsers keep the `#<room>`
+  across the redirect).
 - Serve over HTTPS (session cookies are `Secure`; browsers make an exception for `localhost`).
 - Each interviewer login opens a room with its own link (`/<random id>`) to send to the candidate.
 

@@ -190,6 +190,19 @@ export function startPad(me: Me) {
     await api('end', {}); // the server drops kicked clients' cursors itself
   };
 
+  const inviteButton = $<HTMLButtonElement>('invite');
+  inviteButton.hidden = me.role !== 'interviewer';
+  inviteButton.onclick = async () => {
+    const link = me.invite_url ? `${me.invite_url}#${me.room}` : location.href.split('#')[0];
+    try {
+      await navigator.clipboard.writeText(link);
+      inviteButton.textContent = 'Copied';
+      setTimeout(() => (inviteButton.textContent = 'Copy invite link'), 1500);
+    } catch {
+      prompt('Invite link', link); // clipboard needs a secure context and permission
+    }
+  };
+
   $('leave').onclick = async () => {
     const deletes = 'Leave and delete this room? Its code, input and output are deleted, and everyone is disconnected.';
     if (me.role === 'interviewer' && !confirm(deletes)) return;

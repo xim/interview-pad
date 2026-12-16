@@ -1,4 +1,4 @@
-export type Me = { name: string; role: 'interviewer' | 'candidate' | 'demo'; status: 'pending' | 'admitted' | 'denied' | 'ended'; room: string; time_limit: number; doc?: string };
+export type Me = { name: string; role: 'interviewer' | 'candidate' | 'demo'; status: 'pending' | 'admitted' | 'denied' | 'ended'; room: string; time_limit: number; invite_url?: string; doc?: string };
 type Pending = { id: string; name: string };
 
 const POLL_MS = 1000;
