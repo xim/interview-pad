@@ -119,7 +119,8 @@ try {
   await iv.waitForSelector('#requests-dialog:not([open])');
   step('candidate admitted');
 
-  const late = await open('late joiner', undefined, room);
+  const late = await open('late joiner', undefined, `${url}#${room.split('/').pop()}`); // as via a short link
+  if (late.url() !== room) throw new Error(`#room not turned into the room URL: ${late.url()}`);
   await late.type('#join-form input', 'Late');
   await late.click('#join-form button');
   await iv.waitForSelector('#request-banners .request');

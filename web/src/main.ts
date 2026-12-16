@@ -14,6 +14,10 @@ let hasSession = false;
 // Rooms live at ./<id>, the front page at ./
 const roomInPath = () => /^[A-Za-z0-9_-]{22}$/.exec(location.pathname.split('/').pop()!)?.[0] ?? '';
 
+// Invite links may carry the room as #<id>: short-link redirects drop paths and queries, but browsers keep the fragment
+const roomInHash = /^#([A-Za-z0-9_-]{22})$/.exec(location.hash)?.[1];
+if (roomInHash) history.replaceState(null, '', roomInHash);
+
 // Sent besides the session cookie: code we run (always in workers) has no document.cookie, so it can't act as the user.
 const token = () => /(?:^|; )token=([^;]*)/.exec(document.cookie)?.[1] ?? '';
 
