@@ -7,3 +7,5 @@ web/public/pyodide/
 web/public/clangd/
 web/public/licenses.txt
 tools/clang/dist/
+.claude/
+DEPLOY-TODO.md
