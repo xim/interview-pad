@@ -282,6 +282,16 @@ try {
       );
       await cand.keyboard.press('Escape');
       step('cpp completion (clangd)');
+      await setCodeAnalyzed(cand, '#include <limits>\nint main() {  }');
+      await cand.keyboard.press('ArrowLeft');
+      await cand.keyboard.press('ArrowLeft');
+      await cand.keyboard.type('cout', { delay: 100 });
+      await cand.waitForFunction(
+        () => document.querySelector('.suggest-widget .monaco-list-row.focused')?.textContent.includes('std::cout'),
+        { timeout: 30000 },
+      );
+      await cand.keyboard.press('Escape');
+      step('cpp completion while typing (clangd)');
       await setCodeAnalyzed(cand, 'int main() { undeclared_fn(); }');
       await cand.waitForSelector('.squiggly-error', { timeout: 30000 });
       step('cpp diagnostics (clangd)');

@@ -187,7 +187,8 @@ async function start(base: string) {
       onExit: fail,
     });
     untar(new Uint8Array(tar), clangd.FS, '/usr');
-    clangd.callMain(['--header-insertion=iwyu', '--background-index=false', '--pch-storage=memory', '-j=2']);
+    // unlimited: Monaco's client drops isIncomplete, so it filters the first keystroke's results instead of re-asking
+    clangd.callMain(['--header-insertion=iwyu', '--limit-results=0', '--background-index=false', '--pch-storage=memory', '-j=2']);
     status('');
   } catch (e) {
     status('C/C++ language server unavailable');
