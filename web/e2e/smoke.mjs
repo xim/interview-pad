@@ -270,7 +270,8 @@ try {
     for (const [label, page] of pages) if (page.compilerFetches > 1) throw new Error(`${label} downloaded the compiler ${page.compilerFetches} times`);
     step('compiler downloaded once per browser');
 
-    if ((await fetch(new URL('clangd/clangd.wasm', url), { method: 'HEAD' })).ok) {
+    const hasClangd = (await fetch(new URL('clangd/clangd.wasm', url), { method: 'HEAD' })).ok;
+    if (hasClangd) {
       await setCodeAnalyzed(cand, '#include <limits>\nint main() { std::numeric_li', 120000);
       await cand.keyboard.down('Control');
       await cand.keyboard.press('Space');
@@ -318,6 +319,21 @@ try {
     await iv.waitForFunction(() => document.querySelector('#output').textContent.includes('[compilation failed]'));
     step('flags applied');
     await runCase(cand, iv, 'c', null, 'Hello from C\n');
+    // after C++'s clangd ran, so its stdlib index would have leaked
+    if (hasClangd) {
+      await setCodeAnalyzed(cand, 'int main(void) { mallo', 120000);
+      await cand.keyboard.down('Control');
+      await cand.keyboard.press('Space');
+      await cand.keyboard.up('Control');
+      await cand.waitForFunction(
+        () => document.querySelector('.suggest-widget .monaco-list-row.focused')?.textContent.includes('malloc'),
+        { timeout: 30000 },
+      );
+      if (await cand.evaluate(() => document.querySelector('.suggest-widget').textContent.includes('std::'))) throw new Error('C++ symbols offered in C');
+      await cand.keyboard.press('Enter');
+      await iv.waitForFunction(() => editorText().includes('#include <stdlib.h>'));
+      step('c header insertion (clangd), no C++ symbols');
+    }
     await runCase(cand, iv, 'c', 'int main(void) { return x; }', '[compilation failed]');
     await runCase(cand, iv, 'c', '#include <stdio.h>\nint main(void) { puts("bye"); return 7; }', 'bye');
     await iv.waitForFunction(() => document.querySelector('#run-status').textContent.startsWith('Exit 7'));

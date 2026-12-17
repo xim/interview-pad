@@ -16,12 +16,14 @@ type Message = {
 // ContentModified / RequestCancelled: routine for stale requests, but Monaco's client surfaces them as errors
 const CANCELLED = new Set([-32801, -32800]);
 
-const DOCS = /^file:\/\/\/main\.(c|cpp)$/; // Monaco's client syncs every model; keep Python/TS away from clangd
 // what the bundled clang uses (its resource tarball is mounted at /usr), so clangd sees the same headers
 const BASE = ['-resource-dir=/usr', '--sysroot=/usr']; // the target is in HIDDEN_FLAGS
 const COMPLETION = new Set(['textDocument/completion', 'textDocument/signatureHelp']);
 
 let port: MessagePort;
+let lang: Lang;
+let doc: string; // Monaco's client syncs every model; clangd only gets this one
+let opened = false; // Monaco requests e.g. code actions before the client syncs the document
 let flags: Record<Lang, string[]> | undefined;
 let initializeId: Message['id'];
 let initialized = false;
@@ -91,7 +93,8 @@ function fromClangd(message: Message) {
 function fromMonaco(message: Message) {
   const uri = message.params?.textDocument?.uri;
   const isRequest = message.id !== undefined && message.method;
-  if ((uri && !DOCS.test(uri)) || (!completion && COMPLETION.has(message.method!))) {
+  if (uri === doc && message.method === 'textDocument/didOpen') opened = true;
+  if ((uri && (uri !== doc || !opened)) || (!completion && COMPLETION.has(message.method!))) {
     if (isRequest) port.postMessage({ jsonrpc: '2.0', id: message.id, result: null });
     return;
   }
@@ -106,17 +109,18 @@ function fromMonaco(message: Message) {
 
 function pushFlags() {
   if (!initialized || !flags) return;
-  const command = (lang: Lang) => ({
-    workingDirectory: '/',
-    compilationCommand: [
-      lang === 'c' ? 'clang' : 'clang++',
-      ...BASE,
-      ...HIDDEN_FLAGS[lang].filter((f) => !f.startsWith('-Wl,')),
-      ...flags![lang],
-      `/main.${lang}`,
-    ],
-  });
-  const changes = { '/main.c': command('c'), '/main.cpp': command('cpp') };
+  const changes = {
+    [`/main.${lang}`]: {
+      workingDirectory: '/',
+      compilationCommand: [
+        lang === 'c' ? 'clang' : 'clang++',
+        ...BASE,
+        ...HIDDEN_FLAGS[lang].filter((f) => !f.startsWith('-Wl,')),
+        ...flags[lang],
+        `/main.${lang}`,
+      ],
+    },
+  };
   toClangd({ jsonrpc: '2.0', method: 'workspace/didChangeConfiguration', params: { settings: { compilationDatabaseChanges: changes } } });
 }
 
@@ -194,6 +198,8 @@ async function start(base: string) {
 onmessage = ({ data }) => {
   if (data.port) {
     port = data.port;
+    lang = data.lang;
+    doc = `file:///main.${lang}`;
     port.onmessage = ({ data }) => fromMonaco(data);
     start(data.init);
   }

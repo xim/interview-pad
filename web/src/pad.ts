@@ -7,7 +7,7 @@ import { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
 import { $, api, guardUnload, route, type Me } from './main';
 import { setupRun, splitArgs } from './run';
-import { configureClangd, startClangd } from './clangd';
+import { configureClangd, useClangd } from './clangd';
 import { registerPythonIntelligence } from './completion';
 import { settings, setupSettings } from './settings';
 
@@ -95,7 +95,7 @@ export function startPad(me: Me) {
     if (editor.getModel() === models[lang]) return;
     editor.setModel(models[lang]);
     runner.preload(lang);
-    if (lang === 'c' || lang === 'cpp') startClangd((text) => ($('lsp-status').textContent = text));
+    useClangd(lang === 'c' || lang === 'cpp' ? lang : undefined, (text) => ($('lsp-status').textContent = text));
   };
   state.observe(applyLang);
   applyLang();
