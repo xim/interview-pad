@@ -9,7 +9,8 @@ and the output is shared. Python backend, in-memory only. Open items: [TODO.md](
 
 - Interviewer logs in with a password; candidates join with a name and wait to be admitted. "End interview"
   disconnects all candidates; the interviewer's "Leave" then deletes the room. The same happens automatically once
-  nobody has been in the room for 15 minutes.
+  nobody has been in the room for 15 minutes, or after 3 hours without edits or cursor moves (so a forgotten tab
+  doesn't keep the server busy).
 - "Try it alone": a private sandbox without a password, entirely in the browser (no room or session on the server;
   reloading starts over).
 - Shared Monaco editor with live cursors/selections; per-person Vim bindings, completion toggle and theme.

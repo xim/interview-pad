@@ -17,6 +17,7 @@ from pycrdt import (
     YSyncMessageType,
     create_awareness_message,
     create_sync_message,
+    create_update_message,
     handle_sync_message,
     read_message,
 )
@@ -303,14 +304,50 @@ def test_unused_room_is_dropped():
         assert iv.get("/api/me").status_code == 401
 
 
-def sync_doc(ws) -> Doc:
-    doc = Doc()
+def sync_doc(ws, doc: Doc | None = None) -> Doc:
+    doc = doc or Doc()
     ws.send_bytes(create_sync_message(doc))
     while True:
         msg = ws.receive_bytes()
-        if msg[0] == YMessageType.SYNC and msg[1] == YSyncMessageType.SYNC_STEP2:
+        if msg[0] == YMessageType.SYNC and msg[1] == YSyncMessageType.SYNC_STEP1:
+            ws.send_bytes(handle_sync_message(msg[1:], doc))  # as y-websocket does: what the server lacks
+        elif msg[0] == YMessageType.SYNC and msg[1] == YSyncMessageType.SYNC_STEP2:
             handle_sync_message(msg[1:], doc)
             return doc
+
+
+def test_inactive_room_is_closed():
+    app = create_app(password="pw", secure_cookies=False, room_idle=0.5)
+    with TestClient(app) as iv:
+        room = iv.post("/api/login", json={"password": "pw"}).json()["room"]
+        mine = Awareness(Doc())
+
+        def cursor(w, state):  # setting the same state again is a heartbeat
+            mine.set_local_state(state)
+            w.send_bytes(create_awareness_message(mine.encode_awareness_update([mine.client_id])))
+
+        with iv.websocket_connect(ws(room)) as w:
+            doc = sync_doc(w)
+            cursor(w, {"cursor": 1})
+            time.sleep(0.3)
+            before = doc.get_state()
+            doc.get("output", type=Text).insert(0, "x")
+            w.send_bytes(create_update_message(doc.get_update(before)))
+            time.sleep(0.3)  # past the countdown from login, which the edit restarted
+            cursor(w, {"cursor": 2})
+            time.sleep(0.3)  # past the edit's countdown, which the cursor move restarted
+            assert iv.get("/api/me").status_code == 200
+            cursor(w, {"cursor": 2})
+            last_active = time.monotonic() - 0.3
+        with iv.websocket_connect(ws(room)) as w:  # reconnecting, and re-sending its state, isn't activity
+            sync_doc(w, doc)
+            cursor(w, {"cursor": 2})
+            with pytest.raises(WebSocketDisconnect) as closed:
+                while True:
+                    w.receive_bytes()
+            assert closed.value.code == ROOM_CLOSED
+            assert time.monotonic() - last_active < 0.7  # 0.5 after the cursor move, not after the heartbeat
+        assert iv.get("/api/me").status_code == 401
 
 
 def test_ws_requires_admitted(app, interviewer):

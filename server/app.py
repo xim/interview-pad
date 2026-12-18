@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import stat
+import time
 import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,9 +45,10 @@ TOKEN_HEADER = "x-pad-token"
 MAX_NAME = 40
 MAX_PENDING = 10  # per room: anyone with its link can ask to join
 IDLE_CLEAR_S = 900  # a room and its sessions are dropped after this long with nobody connected
+ROOM_IDLE_S = 3 * 3600  # a room is closed after this long with no edits or cursor moves
 LONG_POLL_S = 25  # under common proxy timeouts (Google Cloud's load balancer: 30 s; nginx, Apache, AWS: 60 s)
 STATIC_DIR = os.environ.get("STATIC_DIR", Path(__file__).parent.parent / "web" / "dist")
-ROOM_CLOSED = 4404  # websocket close code: the interviewer left, so the room is gone (4400-4499: final)
+ROOM_CLOSED = 4404  # websocket close code: the interviewer left or it went idle, so the room is gone (4400-4499: final)
 ROOM_ID = re.compile(r"[A-Za-z0-9_-]{22}")  # secrets.token_urlsafe(16); the page is served at /<id>
 
 TEMPLATES = {
@@ -136,15 +138,23 @@ class Room:
         self.awareness.set_local_state(None)  # the server isn't a participant
         self.clients: dict[WebSocket, tuple[asyncio.Queue, set[int]]] = {}  # socket -> (send queue, awareness ids)
         self.idle_timer: asyncio.TimerHandle | None = None
+        self.active_at = time.monotonic()
         # the doc holds its observers on the Rust side, out of the cycle collector's sight: a strong ref leaks the room
         room = weakref.ref(self)
-        doc.observe(lambda event: room().broadcast(create_update_message(event.update)))
+        doc.observe(lambda event: room()._updated(event.update))
         self.awareness.observe(self._track)
+
+    def _updated(self, update: bytes) -> None:
+        self.active_at = time.monotonic()
+        self.broadcast(create_update_message(update))
 
     def _track(self, topic: str, event) -> None:
         changes, origin = event
         if topic == "update" and origin in self.clients:
             self.clients[origin][1].update(changes["added"], changes["updated"])
+        # "update" includes heartbeats. Joins don't count: clients reconnect hourly behind Cloud Run.
+        if topic == "change" and origin in self.clients and changes["updated"]:
+            self.active_at = time.monotonic()
 
     def broadcast(self, message: bytes, exclude: WebSocket | None = None) -> None:
         for ws, (queue, _) in self.clients.items():
@@ -197,6 +207,7 @@ def create_app(
     secure_cookies: bool = True,
     static_dir=STATIC_DIR,
     idle_clear: float = IDLE_CLEAR_S,
+    room_idle: float = ROOM_IDLE_S,
     long_poll: float = LONG_POLL_S,
 ) -> Starlette:
     if password is None:
@@ -218,6 +229,7 @@ def create_app(
         return doc
 
     rooms: dict[str, Room] = {}  # room id -> room
+    closing: set[asyncio.Task] = set()  # the loop holds tasks weakly
     pending_changed = asyncio.Event()
 
     def notify_pending() -> None:
@@ -229,12 +241,29 @@ def create_app(
         rid = secrets.token_urlsafe(16)
         rooms[rid] = Room(new_doc())
         drop_when_idle(rid)
+        close_when_idle(rid)
         return rid
 
     def drop_when_idle(rid: str) -> None:
         if timer := rooms[rid].idle_timer:
             timer.cancel()
         rooms[rid].idle_timer = asyncio.get_running_loop().call_later(idle_clear, drop_room, rid)
+
+    def close_when_idle(rid: str) -> None:
+        if (r := rooms.get(rid)) is None:
+            return
+        if (left := r.active_at + room_idle - time.monotonic()) > 0:
+            asyncio.get_running_loop().call_later(left, close_when_idle, rid)
+        else:
+            task = asyncio.create_task(close_room(rid))
+            closing.add(task)
+            task.add_done_callback(closing.discard)
+
+    async def close_room(rid: str) -> Room | None:
+        if r := drop_room(rid):
+            for websocket in list(r.clients):
+                await websocket.close(ROOM_CLOSED)
+        return r
 
     def drop_room(rid: str) -> Room | None:
         for token in [t for t, s in sessions.items() if s.room == rid]:
@@ -342,9 +371,10 @@ def create_app(
         if s := sessions.pop(token, None):
             notify_pending()
             # an interviewer leaving takes the room, and everyone in it, along
-            r = drop_room(s.room) if s.role != "candidate" else None
-            for websocket in list(r.clients if r else sockets.get(token, ())):
-                await websocket.close(ROOM_CLOSED if r else 1000)
+            r = await close_room(s.room) if s.role != "candidate" else None
+            if not r:
+                for websocket in list(sockets.get(token, ())):
+                    await websocket.close(1000)
         response = JSONResponse({})
         response.delete_cookie(COOKIE, httponly=True, samesite="strict", secure=secure_cookies)
         response.delete_cookie(TOKEN_COOKIE, samesite="strict", secure=secure_cookies)
